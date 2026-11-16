@@ -25,7 +25,7 @@ const turndown = new TurndownService({
 });
 
 // Remove unnecessary elements before converting to markdown
-turndown.remove(["script", "style", "noscript", "iframe", "svg"]);
+turndown.remove(["script", "style", "noscript", "iframe", "svg"] as any);
 
 /**
  * Scrapes a web page, strips boilerplate/navigation/ads, and returns clean Markdown for LLMs.

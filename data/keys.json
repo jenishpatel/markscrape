@@ -1,0 +1,17 @@
+{
+  "keys": {
+    "key_cb51f309-9fe2-4fb4-967d-4433960b21e3": {
+      "id": "key_cb51f309-9fe2-4fb4-967d-4433960b21e3",
+      "name": "Test",
+      "keyPrefix": "mk_live_a4919a...ae56",
+      "hashedKey": "315b660162b13fbdcf296eed048dfbbaf475c74965a212d19fe0c654dd616558",
+      "tier": "starter",
+      "requestLimit": 15000,
+      "requestsUsed": 0,
+      "periodStart": "2026-11-16T20:42:12.874Z",
+      "createdAt": "2026-11-16T20:42:12.874Z",
+      "updatedAt": "2026-11-16T20:42:12.874Z",
+      "active": true
+    }
+  }
+}
