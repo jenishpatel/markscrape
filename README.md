@@ -8,18 +8,21 @@ MarkScrape extracts clean, LLM-optimized Markdown from any web page, automatical
 
 ### 1. Install Dependencies
 ```bash
-npm install
+pnpm install
 ```
 
-### 2. Test the Engine Locally (CLI)
-Scrape any website and see the Markdown output in your terminal:
+### 2. Run Test Suites
 ```bash
-npx tsx src/test-cli.ts https://example.com
+# Verify billing & webhook lifecycle
+pnpm exec tsx src/test-billing.ts
+
+# Verify API key auth & quota enforcement
+pnpm exec tsx src/verifier-test-suite.ts
 ```
 
 ### 3. Start the API Server
 ```bash
-npm run dev
+pnpm run dev
 ```
 The server will start on `http://localhost:3001`.
 
@@ -27,47 +30,71 @@ The server will start on `http://localhost:3001`.
 
 ## 📡 API Reference
 
-### Extract Markdown
+### 1. Scrape Endpoint (Protected)
 `POST /v1/scrape`
 
-#### Request:
-```bash
-curl -X POST http://localhost:3001/v1/scrape \
-  -H "Content-Type: application/json" \
-  -d '{"url": "https://news.ycombinator.com"}'
-```
+Headers:
+- `X-API-Key: mk_live_...` (or `Authorization: Bearer mk_live_...`)
 
-#### Response:
+Request Body:
 ```json
 {
-  "success": true,
-  "url": "https://news.ycombinator.com",
-  "title": "Hacker News",
-  "markdown": "# Hacker News\n\n1. Example story title...",
-  "textLength": 1420,
-  "wordCount": 240,
-  "estimatedTokens": 355,
-  "extractedAt": "2026-11-17T01:10:00.000Z"
+  "url": "https://example.com"
 }
 ```
 
+Response:
+```json
+{
+  "success": true,
+  "url": "https://example.com",
+  "title": "Example Domain",
+  "markdown": "This domain is for use in documentation...",
+  "textLength": 1420,
+  "wordCount": 240,
+  "estimatedTokens": 355,
+  "extractedAt": "2026-11-17T02:00:00.000Z"
+}
+```
+
+Rate Limit Response Headers:
+- `X-RateLimit-Limit`: Total monthly quota (e.g. 15,000)
+- `X-RateLimit-Remaining`: Requests remaining in the current billing cycle
+- `X-RateLimit-Used`: Requests used so far
+- `X-RateLimit-Tier`: Current plan (`starter`, `growth`, `scale`, `free`)
+
 ---
 
-## 💰 Monetization & Pricing Strategy
+### 2. API Key Management
+* `POST /v1/keys`: Create a new API key (`{ name: "My App", tier: "starter" }`)
+* `GET /v1/keys`: List all keys (masked prefix only, hashed secrets protected)
+* `GET /v1/keys/usage`: Inspect remaining monthly quota and billing cycle rollover
+* `DELETE /v1/keys/:id`: Revoke an API key
 
-| Plan | Price | Monthly Scrapes | Target Customer |
+---
+
+### 3. Stripe Billing & Subscriptions
+* `GET /v1/billing/plans`: View active subscription tiers and request allowances
+* `POST /v1/billing/checkout`: Create a Stripe Checkout session (`{ tier: "starter", customerEmail: "user@example.com" }`)
+* `POST /v1/billing/webhook`: Handles Stripe subscription events (`checkout.session.completed`, `customer.subscription.deleted`)
+
+---
+
+## 💰 Subscription Plans
+
+| Plan | Price | Monthly Quota | Features |
 | :--- | :--- | :--- | :--- |
-| **Starter** | **$29 / month** | 15,000 requests | Solo developers & hobby AI builders |
-| **Growth** | **$79 / month** | 75,000 requests | AI startups & niche RAG applications |
-| **Scale** | **$199 / month** | 300,000 requests | Established agencies & data teams |
+| **Free** | **$0** | 1,000 requests | Community support, standard speed |
+| **Starter** | **$29 / mo** | 15,000 requests | Full markdown extraction, token counters |
+| **Growth** | **$79 / mo** | 50,000 requests | Priority processing, higher concurrency |
+| **Scale** | **$199 / mo** | 200,000 requests | Dedicated rate limits, direct support |
 
 ---
 
-## 🗺️ Execution Roadmap
-
-- [x] **Phase 1:** Core scraping engine with JSDOM, Readability & Turndown.
-- [x] **Phase 1:** Fastify API endpoints (`/health` and `/v1/scrape`).
-- [ ] **Phase 2:** PostgreSQL + Supabase for API Key generation and usage metering.
-- [ ] **Phase 2:** Stripe Billing integration for automated recurring payments.
-- [ ] **Phase 3:** Next.js Landing page with live URL test playground.
-- [ ] **Phase 4:** Distribution launch on Hacker News, Product Hunt, and Reddit.
+## 🗺️ Project Milestones
+- [x] **Phase 1:** Core web-to-markdown extraction engine (`src/engine.ts`).
+- [x] **Phase 2:** API Key authentication, SHA-256 storage & monthly quota limiter (`src/keys.ts`).
+- [x] **Phase 2:** Stripe Checkout sessions & subscription webhook listeners (`src/billing.ts`).
+- [x] **Phase 2:** Automated end-to-end test suite (`src/verifier-test-suite.ts`).
+- [ ] **Phase 3:** Developer landing page & live interactive demo playground.
+- [ ] **Phase 4:** Production deployment to Vercel/Railway + Stripe live keys.
