@@ -1,8 +1,6 @@
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import fsSync from "node:fs";
-import path from "node:path";
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest, FastifyReply } from "fastify";
+import { ApiKeyRepository, type DbApiKeyRecord } from "./db.js";
 
 /**
  * Supported API subscription tiers and their monthly request quotas
@@ -17,7 +15,7 @@ export const TIER_LIMITS: Record<Tier, number> = {
 };
 
 /**
- * Storage record for an API key (hashed)
+ * In-memory / Application record for an API key
  */
 export interface ApiKeyRecord {
   id: string;
@@ -69,15 +67,24 @@ declare module "fastify" {
 }
 
 /**
- * Configuration for the key store
+ * Maps a SQLite database row to the ApiKeyRecord model
  */
-let storeFilePath = process.env.API_KEYS_FILE || path.resolve(process.cwd(), "data", "keys.json");
-let inMemoryStore: Map<string, ApiKeyRecord> | null = null;
-let writeLock: Promise<void> = Promise.resolve();
-
-export function setStoreFilePath(customPath: string): void {
-  storeFilePath = customPath;
-  inMemoryStore = null; // force reload
+function toModel(row: DbApiKeyRecord): ApiKeyRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    keyPrefix: row.key_prefix,
+    hashedKey: row.hashed_key,
+    tier: (row.tier as Tier) || "free",
+    requestLimit: row.request_limit,
+    requestsUsed: row.requests_used,
+    periodStart: row.billing_cycle_start,
+    createdAt: row.created_at,
+    updatedAt: row.created_at,
+    active: row.is_active === 1,
+    customerEmail: row.customer_email || undefined,
+    customerId: row.customer_id || undefined,
+  };
 }
 
 /**
@@ -85,6 +92,10 @@ export function setStoreFilePath(customPath: string): void {
  */
 export function hashApiKey(key: string): string {
   return crypto.createHash("sha256").update(key.trim()).digest("hex");
+}
+
+export function setStoreFilePath(_customPath?: string): void {
+  // Compatibility stub for tests
 }
 
 /**
@@ -100,70 +111,6 @@ export function normalizeKeyTier(tierInput?: string): Tier {
 }
 
 /**
- * Ensure storage directory and file exist
- */
-function ensureStorageSync(): void {
-  const dir = path.dirname(storeFilePath);
-  if (!fsSync.existsSync(dir)) {
-    fsSync.mkdirSync(dir, { recursive: true });
-  }
-  if (!fsSync.existsSync(storeFilePath)) {
-    fsSync.writeFileSync(storeFilePath, JSON.stringify({ keys: {} }, null, 2), "utf-8");
-  }
-}
-
-/**
- * Loads store into memory
- */
-export async function loadKeyStore(): Promise<Map<string, ApiKeyRecord>> {
-  if (inMemoryStore) {
-    return inMemoryStore;
-  }
-
-  ensureStorageSync();
-
-  try {
-    const raw = await fs.readFile(storeFilePath, "utf-8");
-    const data = JSON.parse(raw);
-    const map = new Map<string, ApiKeyRecord>();
-    if (data && typeof data.keys === "object") {
-      for (const [id, record] of Object.entries(data.keys)) {
-        map.set(id, record as ApiKeyRecord);
-      }
-    }
-    inMemoryStore = map;
-    return map;
-  } catch (err) {
-    console.warn(`[APIKeys] Failed to read ${storeFilePath}, initializing fresh store:`, err);
-    inMemoryStore = new Map<string, ApiKeyRecord>();
-    return inMemoryStore;
-  }
-}
-
-/**
- * Persists in-memory store to disk atomically
- */
-async function persistKeyStore(): Promise<void> {
-  const op = async () => {
-    if (!inMemoryStore) return;
-    const dir = path.dirname(storeFilePath);
-    await fs.mkdir(dir, { recursive: true });
-
-    const obj: { keys: Record<string, ApiKeyRecord> } = { keys: {} };
-    for (const [id, record] of inMemoryStore.entries()) {
-      obj.keys[id] = record;
-    }
-
-    const tempFile = `${storeFilePath}.${Date.now()}.${Math.random().toString(36).substring(2, 8)}.tmp`;
-    await fs.writeFile(tempFile, JSON.stringify(obj, null, 2), "utf-8");
-    await fs.rename(tempFile, storeFilePath);
-  };
-
-  writeLock = writeLock.then(op, op);
-  return writeLock;
-}
-
-/**
  * Resets monthly usage if 30 days or calendar month cycle has rolled over
  */
 export function checkAndResetPeriod(record: ApiKeyRecord): boolean {
@@ -172,22 +119,22 @@ export function checkAndResetPeriod(record: ApiKeyRecord): boolean {
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
   if (now - start >= THIRTY_DAYS_MS) {
+    const newStart = new Date(now).toISOString();
     record.requestsUsed = 0;
-    record.periodStart = new Date(now).toISOString();
-    record.updatedAt = new Date(now).toISOString();
+    record.periodStart = newStart;
+    ApiKeyRepository.resetUsage(record.id, newStart);
     return true;
   }
   return false;
 }
 
 /**
- * Generates a new API key and stores its record
+ * Generates a new API key, stores it in SQLite, and returns the raw key once.
  */
 export async function generateApiKey(options: CreateKeyOptions = {}): Promise<{
   rawKey: string;
   record: ApiKeyRecord;
 }> {
-  const store = await loadKeyStore();
   const rawSecret = crypto.randomBytes(24).toString("hex");
   const rawKey = `mk_live_${rawSecret}`;
   const hashedKey = hashApiKey(rawKey);
@@ -196,11 +143,27 @@ export async function generateApiKey(options: CreateKeyOptions = {}): Promise<{
   const requestLimit = options.customLimit || TIER_LIMITS[tier];
   const now = new Date().toISOString();
   const id = `key_${crypto.randomUUID()}`;
+  const keyPrefix = `mk_live_${rawSecret.slice(0, 6)}...${rawSecret.slice(-4)}`;
+
+  ApiKeyRepository.create({
+    id,
+    name: options.name || `${tier.toUpperCase()} Key`,
+    key_prefix: keyPrefix,
+    hashed_key: hashedKey,
+    tier,
+    request_limit: requestLimit,
+    requests_used: 0,
+    billing_cycle_start: now,
+    is_active: true,
+    customer_id: options.customerId || null,
+    customer_email: options.customerEmail || null,
+    created_at: now,
+  });
 
   const record: ApiKeyRecord = {
     id,
     name: options.name || `${tier.toUpperCase()} Key`,
-    keyPrefix: `mk_live_${rawSecret.slice(0, 6)}...${rawSecret.slice(-4)}`,
+    keyPrefix,
     hashedKey,
     tier,
     requestLimit,
@@ -213,14 +176,11 @@ export async function generateApiKey(options: CreateKeyOptions = {}): Promise<{
     customerId: options.customerId,
   };
 
-  store.set(id, record);
-  await persistKeyStore();
-
   return { rawKey, record };
 }
 
 /**
- * Validates a raw API key and checks its status and usage limits
+ * Validates a raw API key using SQLite index lookup
  */
 export async function validateApiKey(rawKey: string): Promise<ValidateResult> {
   if (!rawKey || typeof rawKey !== "string") {
@@ -233,17 +193,9 @@ export async function validateApiKey(rawKey: string): Promise<ValidateResult> {
 
   const cleanKey = rawKey.startsWith("Bearer ") ? rawKey.replace("Bearer ", "").trim() : rawKey.trim();
   const hashed = hashApiKey(cleanKey);
-  const store = await loadKeyStore();
 
-  let matchedRecord: ApiKeyRecord | null = null;
-  for (const record of store.values()) {
-    if (record.hashedKey === hashed) {
-      matchedRecord = record;
-      break;
-    }
-  }
-
-  if (!matchedRecord) {
+  const row = ApiKeyRepository.findByHash(hashed);
+  if (!row) {
     return {
       valid: false,
       statusCode: 401,
@@ -251,243 +203,219 @@ export async function validateApiKey(rawKey: string): Promise<ValidateResult> {
     };
   }
 
-  if (!matchedRecord.active) {
+  const record = toModel(row);
+
+  if (!record.active) {
     return {
       valid: false,
       statusCode: 401,
-      error: "API key has been revoked or deactivated.",
+      error: "This API key has been revoked or deactivated.",
     };
   }
 
-  // Check period rollover
-  const reset = checkAndResetPeriod(matchedRecord);
-  if (reset) {
-    await persistKeyStore();
-  }
+  // Check 30-day billing rollover
+  checkAndResetPeriod(record);
 
-  const remaining = Math.max(0, matchedRecord.requestLimit - matchedRecord.requestsUsed);
-
-  if (matchedRecord.requestsUsed >= matchedRecord.requestLimit) {
+  const remaining = Math.max(0, record.requestLimit - record.requestsUsed);
+  if (record.requestsUsed >= record.requestLimit) {
     return {
       valid: false,
       statusCode: 429,
-      record: matchedRecord,
+      record,
       remaining: 0,
-      error: `API key monthly quota exceeded (${matchedRecord.requestsUsed}/${matchedRecord.requestLimit} requests used). Upgrade your tier to increase limits.`,
+      error: `Monthly quota exceeded for ${record.tier.toUpperCase()} tier (${record.requestLimit} requests). Please upgrade your subscription.`,
     };
   }
 
   return {
     valid: true,
-    record: matchedRecord,
+    record,
     remaining,
   };
 }
 
 /**
- * Increments requestsUsed count (metering / usage decrement)
+ * Atomically increments usage and decrements remaining quota in SQLite
  */
-export async function recordUsage(keyId: string, amount: number = 1): Promise<MeterResult> {
-  const store = await loadKeyStore();
-  const record = store.get(keyId);
-
-  if (!record) {
-    throw new Error(`API Key not found: ${keyId}`);
+export async function recordUsage(keyId: string, amount = 1): Promise<MeterResult> {
+  ApiKeyRepository.incrementUsage(keyId, amount);
+  const row = ApiKeyRepository.findById(keyId);
+  if (!row) {
+    return { success: false, remaining: 0, used: 0, limit: 0 };
   }
-
-  checkAndResetPeriod(record);
-
-  record.requestsUsed += amount;
-  record.updatedAt = new Date().toISOString();
-  await persistKeyStore();
-
-  const remaining = Math.max(0, record.requestLimit - record.requestsUsed);
+  const remaining = Math.max(0, row.request_limit - row.requests_used);
   return {
     success: true,
     remaining,
-    used: record.requestsUsed,
-    limit: record.requestLimit,
+    used: row.requests_used,
+    limit: row.request_limit,
   };
 }
 
-/**
- * Decrement remaining usage alias for recordUsage
- */
-export const decrementUsage = recordUsage;
+export async function decrementUsage(keyId: string, amount = 1): Promise<MeterResult> {
+  return recordUsage(keyId, amount);
+}
 
 /**
- * Revokes an API key
+ * Revokes / deactivates an API key
  */
 export async function revokeApiKey(keyId: string): Promise<boolean> {
-  const store = await loadKeyStore();
-  const record = store.get(keyId);
-  if (!record) return false;
-
-  record.active = false;
-  record.updatedAt = new Date().toISOString();
-  await persistKeyStore();
+  ApiKeyRepository.revoke(keyId);
   return true;
 }
 
 /**
- * Updates the tier of an existing API key
+ * Updates the tier and quota limit for an API key (e.g. on Stripe subscription event)
  */
-export async function updateApiKeyTier(keyId: string, newTier: Tier): Promise<ApiKeyRecord | null> {
-  const store = await loadKeyStore();
-  const record = store.get(keyId);
-  if (!record) return null;
-
-  record.tier = newTier;
-  record.requestLimit = TIER_LIMITS[newTier];
-  record.updatedAt = new Date().toISOString();
-  await persistKeyStore();
-  return record;
+export async function updateApiKeyTier(
+  keyId: string,
+  newTier: Tier | string,
+  customLimit?: number
+): Promise<ApiKeyRecord | null> {
+  const tier = normalizeKeyTier(newTier);
+  const limit = customLimit || TIER_LIMITS[tier];
+  ApiKeyRepository.updateTier(keyId, tier, limit);
+  const row = ApiKeyRepository.findById(keyId);
+  return row ? toModel(row) : null;
 }
 
 /**
- * Finds key by customer ID or email
+ * Finds active key by customer ID or email
  */
 export async function findKeyByCustomer(customerIdOrEmail: string): Promise<ApiKeyRecord | null> {
-  const store = await loadKeyStore();
-  for (const record of store.values()) {
-    if (record.customerId === customerIdOrEmail || record.customerEmail === customerIdOrEmail) {
-      return record;
-    }
-  }
-  return null;
+  const row = ApiKeyRepository.findByCustomer(customerIdOrEmail);
+  return row ? toModel(row) : null;
 }
 
 /**
- * Lists all keys (hashed secret stripped)
+ * Returns sanitized list of keys without hashed secrets
  */
 export async function listApiKeys(): Promise<PublicApiKeyRecord[]> {
-  const store = await loadKeyStore();
-  return Array.from(store.values()).map(({ hashedKey, ...rest }) => rest);
+  const rows = ApiKeyRepository.listSanitized();
+  return rows.map((r: any) => ({
+    id: r.id,
+    name: r.name,
+    keyPrefix: r.key_prefix,
+    tier: r.tier as Tier,
+    requestLimit: r.request_limit,
+    requestsUsed: r.requests_used,
+    periodStart: r.billing_cycle_start,
+    createdAt: r.created_at,
+    updatedAt: r.created_at,
+    active: r.is_active === 1,
+  }));
 }
 
 /**
- * Fastify preHandler hook: Authentication and usage decrement middleware
+ * Fastify PreHandler Middleware for API Key verification & rate limiting
  */
 export async function apiKeyAuthMiddleware(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-  const header = request.headers["x-api-key"] || request.headers["authorization"];
-  const rawKey = typeof header === "string" ? header : Array.isArray(header) ? header[0] : "";
+  const rawHeader = request.headers["x-api-key"] || request.headers["authorization"];
+  const rawKey = typeof rawHeader === "string" ? rawHeader : undefined;
+
+  if (!rawKey) {
+    return reply.status(401).send({
+      success: false,
+      statusCode: 401,
+      error: "Missing API key. Provide via 'X-API-Key' or 'Authorization: Bearer <key>' header.",
+    });
+  }
 
   const validation = await validateApiKey(rawKey);
 
   if (!validation.valid || !validation.record) {
-    reply.status(validation.statusCode || 401).send({
+    const code = validation.statusCode || 401;
+    return reply.status(code).send({
       success: false,
-      error: validation.error || "Unauthorized",
+      statusCode: code,
+      error: validation.error,
     });
-    return;
   }
 
-  // Meter usage (decrement remaining quota)
-  const meter = await recordUsage(validation.record.id, 1);
+  const record = validation.record;
 
-  // Attach key info to request
-  request.apiKey = validation.record;
-  request.apiKeyRemaining = meter.remaining;
+  // Only meter/increment usage on actual extraction/action endpoints, not read-only usage inspect endpoints
+  const isReadOnly = request.url.includes("/usage") || request.method === "GET";
+  let remaining = Math.max(0, record.requestLimit - record.requestsUsed);
+  let used = record.requestsUsed;
 
-  // Add rate limit headers
-  reply.header("X-RateLimit-Limit", validation.record.requestLimit);
-  reply.header("X-RateLimit-Remaining", meter.remaining);
-  reply.header("X-RateLimit-Used", meter.used);
-  reply.header("X-RateLimit-Tier", validation.record.tier);
+  if (!isReadOnly) {
+    const meter = await recordUsage(record.id, 1);
+    remaining = meter.remaining;
+    used = meter.used;
+  }
+
+  // Set standard rate-limit headers
+  reply.header("X-RateLimit-Limit", record.requestLimit);
+  reply.header("X-RateLimit-Remaining", remaining);
+  reply.header("X-RateLimit-Used", used);
+  reply.header("X-RateLimit-Tier", record.tier);
+
+  request.apiKey = record;
+  request.apiKeyRemaining = remaining;
 }
 
 /**
- * Fastify Plugin providing API key management endpoints
+ * Fastify Plugin providing API Key management endpoints
  */
-export const apiKeyPlugin: FastifyPluginAsync = async (server: FastifyInstance) => {
-  // POST /v1/keys - Generate a new API key
-  server.post<{
-    Body: {
-      name?: string;
-      tier?: string;
-      customLimit?: number;
-      customerEmail?: string;
-      customerId?: string;
-    };
-  }>("/v1/keys", async (request, reply) => {
-    const { name, tier, customLimit, customerEmail, customerId } = request.body || {};
+export const apiKeyPlugin: FastifyPluginAsync = async (fastify: FastifyInstance) => {
+  // POST /v1/keys: Create a new API key
+  fastify.post<{ Body: { name?: string; tier?: string; customLimit?: number; customerEmail?: string } }>(
+    "/v1/keys",
+    async (request, reply) => {
+      const { name, tier, customLimit, customerEmail } = request.body || {};
+      const { rawKey, record } = await generateApiKey({ name, tier, customLimit, customerEmail });
 
-    const { rawKey, record } = await generateApiKey({
-      name,
-      tier,
-      customLimit,
-      customerEmail,
-      customerId,
-    });
-
-    return reply.status(201).send({
-      success: true,
-      apiKey: rawKey,
-      key: {
+      return reply.status(201).send({
+        success: true,
+        message: "API key generated successfully. Store this key safely; it will not be displayed again.",
+        apiKey: rawKey,
+        key: record,
+        rawKey,
         id: record.id,
         name: record.name,
         keyPrefix: record.keyPrefix,
         tier: record.tier,
         requestLimit: record.requestLimit,
         requestsUsed: record.requestsUsed,
-        remaining: record.requestLimit - record.requestsUsed,
         createdAt: record.createdAt,
-      },
-      warning: "Store this API key safely; it cannot be retrieved again in plaintext.",
-    });
-  });
+      });
+    }
+  );
 
-  // GET /v1/keys - List all keys (masked)
-  server.get("/v1/keys", async (_request, reply) => {
+  // GET /v1/keys: List all keys (masked prefix only)
+  fastify.get("/v1/keys", async (_request, reply) => {
     const keys = await listApiKeys();
-    return reply.send({
-      success: true,
-      keys,
-    });
+    return reply.send({ success: true, count: keys.length, keys });
   });
 
-  // GET /v1/keys/usage - Get current usage and tier limits for caller's key
-  server.get("/v1/keys/usage", async (request, reply) => {
-    const header = request.headers["x-api-key"] || request.headers["authorization"];
-    const rawKey = typeof header === "string" ? header : Array.isArray(header) ? header[0] : "";
-
-    const validation = await validateApiKey(rawKey);
-    if (!validation.valid || !validation.record) {
-      return reply.status(validation.statusCode || 401).send({
-        success: false,
-        error: validation.error || "Unauthorized",
-      });
-    }
-
-    const { hashedKey, ...sanitized } = validation.record;
+  // GET /v1/keys/usage: Current usage for the caller's key
+  fastify.get("/v1/keys/usage", { preHandler: [apiKeyAuthMiddleware] }, async (request, reply) => {
+    const record = request.apiKey!;
+    const remaining = request.apiKeyRemaining ?? Math.max(0, record.requestLimit - record.requestsUsed);
     return reply.send({
       success: true,
-      key: sanitized,
       usage: {
-        limit: validation.record.requestLimit,
-        used: validation.record.requestsUsed,
-        remaining: Math.max(0, validation.record.requestLimit - validation.record.requestsUsed),
-        tier: validation.record.tier,
-        periodStart: validation.record.periodStart,
+        tier: record.tier,
+        used: record.requestsUsed,
+        remaining,
+        limit: record.requestLimit,
+        periodStart: record.periodStart,
       },
+      keyId: record.id,
+      name: record.name,
+      tier: record.tier,
+      limit: record.requestLimit,
+      used: record.requestsUsed,
+      remaining,
+      periodStart: record.periodStart,
     });
   });
 
-  // DELETE /v1/keys/:id - Revoke an API key
-  server.delete<{ Params: { id: string } }>("/v1/keys/:id", async (request, reply) => {
+  // DELETE /v1/keys/:id: Revoke an API key
+  fastify.delete<{ Params: { id: string } }>("/v1/keys/:id", async (request, reply) => {
     const { id } = request.params;
-    const success = await revokeApiKey(id);
-
-    if (!success) {
-      return reply.status(404).send({
-        success: false,
-        error: `API key with ID '${id}' not found.`,
-      });
-    }
-
-    return reply.send({
-      success: true,
-      message: `API key '${id}' has been revoked.`,
-    });
+    await revokeApiKey(id);
+    return reply.send({ success: true, message: `API key ${id} revoked successfully.` });
   });
 };

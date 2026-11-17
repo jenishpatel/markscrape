@@ -19,14 +19,7 @@ const __dirname = path.dirname(__filename);
 const publicPath = path.resolve(__dirname, "../public");
 
 export const server = Fastify({
-  logger: {
-    transport: {
-      target: "pino-pretty",
-      options: {
-        colorize: true,
-      },
-    },
-  },
+  logger: true,
 });
 
 // Serve UI & Landing Page from /public

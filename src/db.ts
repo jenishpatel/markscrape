@@ -1,0 +1,160 @@
+import Database, { type Database as DatabaseType } from "better-sqlite3";
+import path from "node:path";
+import fs from "node:fs";
+
+// Ensure data directory exists
+const dataDir = path.resolve(process.cwd(), "data");
+if (!fs.existsSync(dataDir)) {
+  fs.mkdirSync(dataDir, { recursive: true });
+}
+
+const dbPath = path.join(dataDir, "markscrape.db");
+
+export const db: DatabaseType = new Database(dbPath);
+
+// Enable Write-Ahead Logging (WAL) for high performance and concurrency
+db.pragma("journal_mode = WAL");
+db.pragma("synchronous = NORMAL");
+
+// Initialize Schema
+db.exec(`
+  CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    key_prefix TEXT NOT NULL,
+    hashed_key TEXT UNIQUE NOT NULL,
+    tier TEXT NOT NULL DEFAULT 'free',
+    request_limit INTEGER NOT NULL,
+    requests_used INTEGER NOT NULL DEFAULT 0,
+    billing_cycle_start TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    customer_id TEXT,
+    customer_email TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_api_keys_hashed ON api_keys(hashed_key);
+  CREATE INDEX IF NOT EXISTS idx_api_keys_cust ON api_keys(customer_id, customer_email);
+`);
+
+export interface DbApiKeyRecord {
+  id: string;
+  name: string;
+  key_prefix: string;
+  hashed_key: string;
+  tier: string;
+  request_limit: number;
+  requests_used: number;
+  billing_cycle_start: string;
+  is_active: number; // 1 or 0 in SQLite
+  customer_id: string | null;
+  customer_email: string | null;
+  created_at: string;
+}
+
+// Prepared Statements
+const stmtInsertKey = db.prepare(`
+  INSERT INTO api_keys (
+    id, name, key_prefix, hashed_key, tier, request_limit,
+    requests_used, billing_cycle_start, is_active, customer_id, customer_email, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+
+const stmtGetByHash = db.prepare(`
+  SELECT * FROM api_keys WHERE hashed_key = ? LIMIT 1
+`);
+
+const stmtGetById = db.prepare(`
+  SELECT * FROM api_keys WHERE id = ? LIMIT 1
+`);
+
+const stmtGetByCustomer = db.prepare(`
+  SELECT * FROM api_keys 
+  WHERE (customer_id = ? AND customer_id IS NOT NULL)
+     OR (customer_email = ? AND customer_email IS NOT NULL)
+  ORDER BY created_at DESC LIMIT 1
+`);
+
+const stmtListKeys = db.prepare(`
+  SELECT id, name, key_prefix, tier, request_limit, requests_used, billing_cycle_start, is_active, created_at
+  FROM api_keys
+  ORDER BY created_at DESC
+`);
+
+const stmtIncrementUsage = db.prepare(`
+  UPDATE api_keys 
+  SET requests_used = requests_used + ? 
+  WHERE id = ?
+`);
+
+const stmtResetUsage = db.prepare(`
+  UPDATE api_keys 
+  SET requests_used = 0, billing_cycle_start = ? 
+  WHERE id = ?
+`);
+
+const stmtUpdateTier = db.prepare(`
+  UPDATE api_keys 
+  SET tier = ?, request_limit = ? 
+  WHERE id = ?
+`);
+
+const stmtRevokeKey = db.prepare(`
+  UPDATE api_keys 
+  SET is_active = 0 
+  WHERE id = ?
+`);
+
+// Repository API
+export const ApiKeyRepository = {
+  create(record: Omit<DbApiKeyRecord, "is_active"> & { is_active: boolean }): void {
+    stmtInsertKey.run(
+      record.id,
+      record.name,
+      record.key_prefix,
+      record.hashed_key,
+      record.tier,
+      record.request_limit,
+      record.requests_used,
+      record.billing_cycle_start,
+      record.is_active ? 1 : 0,
+      record.customer_id,
+      record.customer_email,
+      record.created_at
+    );
+  },
+
+  findByHash(hashedKey: string): DbApiKeyRecord | null {
+    const row = stmtGetByHash.get(hashedKey) as DbApiKeyRecord | undefined;
+    return row || null;
+  },
+
+  findById(id: string): DbApiKeyRecord | null {
+    const row = stmtGetById.get(id) as DbApiKeyRecord | undefined;
+    return row || null;
+  },
+
+  findByCustomer(customerIdOrEmail: string): DbApiKeyRecord | null {
+    const row = stmtGetByCustomer.get(customerIdOrEmail, customerIdOrEmail) as DbApiKeyRecord | undefined;
+    return row || null;
+  },
+
+  listSanitized(): Array<Omit<DbApiKeyRecord, "hashed_key">> {
+    return stmtListKeys.all() as any;
+  },
+
+  incrementUsage(id: string, amount = 1): void {
+    stmtIncrementUsage.run(amount, id);
+  },
+
+  resetUsage(id: string, newCycleStart: string): void {
+    stmtResetUsage.run(newCycleStart, id);
+  },
+
+  updateTier(id: string, tier: string, newLimit: number): void {
+    stmtUpdateTier.run(tier, newLimit, id);
+  },
+
+  revoke(id: string): void {
+    stmtRevokeKey.run(id);
+  },
+};

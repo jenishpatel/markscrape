@@ -1,0 +1,7 @@
+node_modules
+dist
+data/*.db*
+.git
+.env
+.env.local
+*.log

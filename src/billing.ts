@@ -373,6 +373,32 @@ export async function handleWebhookEvent(event: Stripe.Event | any): Promise<Web
 /**
  * Fastify Plugin for Billing routes
  */
+/**
+ * Creates a Stripe Customer Portal session so customers can self-manage subscriptions
+ */
+export async function createBillingPortalSession(options: {
+  customerId: string;
+  returnUrl?: string;
+  stripe?: Stripe;
+}): Promise<{ url: string }> {
+  const stripe = options.stripe || getStripeClient();
+  const returnUrl = options.returnUrl || `${process.env.BASE_URL || "http://localhost:3001"}/#pricing`;
+
+  try {
+    const session = await stripe.billingPortal.sessions.create({
+      customer: options.customerId,
+      return_url: returnUrl,
+    });
+    return { url: session.url };
+  } catch (err: any) {
+    // If running in development with mock/unconfigured Stripe, return helpful dev mock URL
+    if (process.env.NODE_ENV !== "production" && (!process.env.STRIPE_SECRET_KEY || process.env.STRIPE_SECRET_KEY.includes("placeholder"))) {
+      return { url: `https://billing.stripe.com/p/session/test_mock_portal_${options.customerId}` };
+    }
+    throw err;
+  }
+}
+
 export const billingPlugin: FastifyPluginAsync = async (server: FastifyInstance) => {
   // GET /v1/billing/plans - List available pricing tiers
   server.get("/v1/billing/plans", async (_request, reply) => {
@@ -434,6 +460,29 @@ export const billingPlugin: FastifyPluginAsync = async (server: FastifyInstance)
       return reply.status(400).send({
         success: false,
         error: err.message || "Failed to create checkout session",
+      });
+    }
+  });
+
+  // POST /v1/billing/portal - Customer self-service portal
+  server.post<{
+    Body: { customerId: string; returnUrl?: string };
+  }>("/v1/billing/portal", async (request, reply) => {
+    const { customerId, returnUrl } = request.body || {};
+    if (!customerId) {
+      return reply.status(400).send({
+        success: false,
+        error: "Missing required field: 'customerId'.",
+      });
+    }
+
+    try {
+      const portal = await createBillingPortalSession({ customerId, returnUrl });
+      return reply.send({ success: true, url: portal.url });
+    } catch (err: any) {
+      return reply.status(400).send({
+        success: false,
+        error: err.message || "Failed to create customer portal session",
       });
     }
   });
