@@ -1,6 +1,9 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
+import fastifyStatic from "@fastify/static";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { scrapeUrlToMarkdown } from "./engine.js";
 import {
   apiKeyPlugin,
@@ -11,6 +14,10 @@ import {
 } from "./keys.js";
 import { billingPlugin, onBillingEvent } from "./billing.js";
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const publicPath = path.resolve(__dirname, "../public");
+
 export const server = Fastify({
   logger: {
     transport: {
@@ -20,6 +27,12 @@ export const server = Fastify({
       },
     },
   },
+});
+
+// Serve UI & Landing Page from /public
+await server.register(fastifyStatic, {
+  root: publicPath,
+  prefix: "/",
 });
 
 // Register CORS for frontend & API clients

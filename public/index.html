@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en" class="dark scroll-smooth">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MarkScrape — High-Speed Web-to-Markdown API for AI & LLMs</title>
+  <meta name="description" content="Extract clean, token-efficient Markdown from any web page in milliseconds. Bypass anti-bot shields and feed pure content to OpenAI, Claude, and Gemini.">
+  
+  <!-- Google Fonts: IBM Plex Sans & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Marked.js for rendered markdown preview -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"IBM Plex Sans"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          colors: {
+            slate: {
+              850: '#141E33',
+              900: '#0F172A',
+              950: '#070D1D',
+            },
+            accent: {
+              DEFAULT: '#22C55E',
+              hover: '#16A34A',
+              glow: 'rgba(34, 197, 94, 0.25)',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      background-color: #0F172A;
+      color: #F8FAFC;
+      font-family: 'IBM Plex Sans', sans-serif;
+    }
+    .font-mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: #0F172A;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 3px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+    .markdown-body h1 { font-size: 1.75rem; font-weight: 700; margin-top: 1.25rem; margin-bottom: 0.75rem; color: #F8FAFC; }
+    .markdown-body h2 { font-size: 1.4rem; font-weight: 600; margin-top: 1.25rem; margin-bottom: 0.5rem; color: #F1F5F9; }
+    .markdown-body h3 { font-size: 1.15rem; font-weight: 600; margin-top: 1rem; margin-bottom: 0.5rem; color: #E2E8F0; }
+    .markdown-body p { margin-bottom: 0.85rem; line-height: 1.65; color: #CBD5E1; }
+    .markdown-body a { color: #22C55E; text-decoration: underline; text-underline-offset: 3px; }
+    .markdown-body code { font-family: 'JetBrains Mono', monospace; background: #1E293B; padding: 0.15rem 0.35rem; border-radius: 4px; font-size: 0.85em; color: #38BDF8; }
+    .markdown-body pre { background: #070D1D; padding: 1rem; border-radius: 6px; overflow-x: auto; margin-bottom: 1rem; border: 1px solid #1E293B; }
+    .markdown-body ul { list-style-type: disc; padding-left: 1.5rem; margin-bottom: 1rem; color: #CBD5E1; }
+    .markdown-body ol { list-style-type: decimal; padding-left: 1.5rem; margin-bottom: 1rem; color: #CBD5E1; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-emerald-500 selection:text-slate-900">
+
+  <!-- Top Announcement Bar -->
+  <div class="bg-gradient-to-r from-emerald-950 via-slate-900 to-emerald-950 border-b border-emerald-500/20 py-1.5 px-4 text-center text-xs text-emerald-400 font-mono tracking-wide flex items-center justify-center gap-2">
+    <span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+    <span>MarkScrape v1.0 Production Engine Live • Sub-Second LLM Markdown Extraction</span>
+  </div>
+
+  <!-- Navigation -->
+  <header class="sticky top-0 z-50 backdrop-blur-md bg-slate-900/85 border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <!-- Brand Logo -->
+      <a href="#" class="flex items-center gap-3 group cursor-pointer">
+        <div class="w-9 h-9 rounded-lg bg-emerald-500 flex items-center justify-center text-slate-950 shadow-lg shadow-emerald-500/20 group-hover:scale-105 transition-transform duration-200">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+          </svg>
+        </div>
+        <div class="flex flex-col">
+          <span class="text-lg font-bold tracking-tight text-white flex items-center gap-1.5">
+            MarkScrape <span class="text-emerald-400 text-xs font-mono uppercase bg-emerald-950/60 border border-emerald-500/30 px-1.5 py-0.5 rounded">API</span>
+          </span>
+        </div>
+      </a>
+
+      <!-- Desktop Nav Links -->
+      <nav class="hidden md:flex items-center gap-8 text-sm font-medium text-slate-300">
+        <a href="#playground" class="hover:text-emerald-400 transition-colors duration-150 cursor-pointer">Playground</a>
+        <a href="#features" class="hover:text-emerald-400 transition-colors duration-150 cursor-pointer">Features</a>
+        <a href="#docs" class="hover:text-emerald-400 transition-colors duration-150 cursor-pointer">API Docs</a>
+        <a href="#pricing" class="hover:text-emerald-400 transition-colors duration-150 cursor-pointer">Pricing</a>
+      </nav>
+
+      <!-- Active Key / Actions -->
+      <div class="flex items-center gap-3">
+        <button id="navKeyBtn" onclick="openKeyModal()" class="flex items-center gap-2 text-xs font-mono bg-slate-800 hover:bg-slate-750 border border-slate-700 hover:border-slate-600 px-3 py-1.5 rounded-lg text-slate-200 transition-all duration-150 cursor-pointer">
+          <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/>
+          </svg>
+          <span id="navKeyLabel">Free API Key</span>
+        </button>
+
+        <a href="#playground" class="hidden sm:inline-flex items-center justify-center px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md shadow-emerald-500/20 transition-all duration-200 cursor-pointer">
+          Try Live Demo
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero Section -->
+  <section class="relative pt-16 pb-12 overflow-hidden border-b border-slate-800">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+      <!-- Badge -->
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-slate-300 text-xs font-mono mb-6">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+        Built for AI Agents, RAG Pipelines & LLM Apps
+      </div>
+
+      <!-- Main Headline -->
+      <h1 class="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-tight">
+        Turn Any Website into <br>
+        <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400">
+          Clean, Token-Optimized Markdown
+        </span>
+      </h1>
+
+      <p class="mt-5 text-lg text-slate-400 max-w-2xl mx-auto leading-relaxed">
+        Bypass anti-bot firewalls and strip popups, navigation bloat, and ad trackers automatically. Feed pure, structured Markdown directly to OpenAI, Claude, and Gemini in milliseconds.
+      </p>
+
+      <!-- Key Stats Row -->
+      <div class="mt-8 flex flex-wrap items-center justify-center gap-6 text-sm text-slate-400 font-mono">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+          <span>Up to 80% Token Savings</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+          <span>Cloudflare & Bot Evasion</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+          <span>Sub-Second Response Times</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Interactive Live Playground -->
+  <section id="playground" class="py-12 bg-slate-900/60">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+      
+      <!-- Interactive Card Container -->
+      <div class="bg-slate-850 border border-slate-750 rounded-2xl p-4 sm:p-6 shadow-2xl shadow-black/40">
+        
+        <!-- Input Form -->
+        <div class="flex flex-col sm:flex-row gap-3">
+          <div class="relative flex-1">
+            <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>
+              </svg>
+            </div>
+            <input 
+              id="targetUrlInput" 
+              type="url" 
+              value="https://en.wikipedia.org/wiki/Artificial_intelligence" 
+              placeholder="https://example.com/article"
+              class="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-all duration-150"
+            >
+          </div>
+          <button 
+            id="scrapeBtn" 
+            onclick="executeScrape()"
+            class="inline-flex items-center justify-center gap-2 px-6 py-3 bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-slate-950 font-bold rounded-xl transition-all duration-150 shadow-lg shadow-emerald-500/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+          >
+            <svg id="btnSpinner" class="hidden w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"></path>
+            </svg>
+            <span id="btnText">Scrape to Markdown</span>
+          </button>
+        </div>
+
+        <!-- Quick Sample Chips -->
+        <div class="mt-4 flex flex-wrap items-center gap-2 text-xs">
+          <span class="text-slate-400 font-mono">Test presets:</span>
+          <button onclick="setSampleUrl('https://en.wikipedia.org/wiki/Artificial_intelligence')" class="px-2.5 py-1 bg-slate-900 hover:bg-slate-750 text-slate-300 rounded-md border border-slate-750 cursor-pointer transition-colors">Wikipedia AI</button>
+          <button onclick="setSampleUrl('https://news.ycombinator.com')" class="px-2.5 py-1 bg-slate-900 hover:bg-slate-750 text-slate-300 rounded-md border border-slate-750 cursor-pointer transition-colors">Hacker News</button>
+          <button onclick="setSampleUrl('https://github.com/trending')" class="px-2.5 py-1 bg-slate-900 hover:bg-slate-750 text-slate-300 rounded-md border border-slate-750 cursor-pointer transition-colors">GitHub Trending</button>
+          <button onclick="setSampleUrl('https://example.com')" class="px-2.5 py-1 bg-slate-900 hover:bg-slate-750 text-slate-300 rounded-md border border-slate-750 cursor-pointer transition-colors">Example Domain</button>
+        </div>
+
+        <!-- Metric Ribbon (Appears after extraction) -->
+        <div id="metricBar" class="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 text-xs font-mono">
+          <div>
+            <span class="text-slate-400 block">Status:</span>
+            <span id="metricStatus" class="text-emerald-400 font-semibold flex items-center gap-1.5 mt-0.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> 200 OK
+            </span>
+          </div>
+          <div>
+            <span class="text-slate-400 block">Execution Speed:</span>
+            <span id="metricTime" class="text-white font-semibold block mt-0.5">-- ms</span>
+          </div>
+          <div>
+            <span class="text-slate-400 block">Extracted Words:</span>
+            <span id="metricWords" class="text-white font-semibold block mt-0.5">-- words</span>
+          </div>
+          <div>
+            <span class="text-slate-400 block">Estimated Tokens:</span>
+            <span id="metricTokens" class="text-cyan-400 font-semibold block mt-0.5">-- tokens</span>
+          </div>
+        </div>
+
+        <!-- Playground Tabs & Output Pane -->
+        <div class="mt-6 border border-slate-800 rounded-xl overflow-hidden bg-slate-950">
+          
+          <!-- Tab Bar -->
+          <div class="flex items-center justify-between px-4 py-2.5 bg-slate-900 border-b border-slate-800">
+            <div class="flex items-center gap-2">
+              <button id="tabRawBtn" onclick="switchTab('raw')" class="px-3 py-1 text-xs font-medium rounded-md bg-slate-800 text-white cursor-pointer transition-colors">Raw Markdown</button>
+              <button id="tabRenderedBtn" onclick="switchTab('rendered')" class="px-3 py-1 text-xs font-medium rounded-md text-slate-400 hover:text-white cursor-pointer transition-colors">Rendered Preview</button>
+              <button id="tabCodeBtn" onclick="switchTab('code')" class="px-3 py-1 text-xs font-medium rounded-md text-slate-400 hover:text-white cursor-pointer transition-colors">API Code Snippet</button>
+            </div>
+            <div class="flex items-center gap-2">
+              <button onclick="copyOutput()" class="flex items-center gap-1.5 text-xs text-slate-300 hover:text-emerald-400 bg-slate-800 hover:bg-slate-750 px-2.5 py-1 rounded border border-slate-700 cursor-pointer transition-colors">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2"/></svg>
+                <span id="copyLabel">Copy</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Content Displays -->
+          <div class="p-4 min-h-[380px] max-h-[550px] overflow-y-auto custom-scrollbar font-mono text-xs leading-relaxed">
+            
+            <!-- Raw Markdown Tab -->
+            <pre id="outputRaw" class="text-slate-300 whitespace-pre-wrap select-all">Click "Scrape to Markdown" to extract live content...</pre>
+
+            <!-- Rendered Markdown Tab -->
+            <div id="outputRendered" class="hidden markdown-body font-sans text-sm">
+              <p class="text-slate-500 font-mono">Rendered output will appear here...</p>
+            </div>
+
+            <!-- API Code Tab -->
+            <div id="outputCode" class="hidden">
+              <div class="space-y-4">
+                <div>
+                  <span class="text-emerald-400 font-bold block mb-1">cURL</span>
+                  <pre class="bg-slate-900 p-3 rounded border border-slate-800 text-slate-300 overflow-x-auto" id="curlSnippet">curl -X POST http://localhost:3001/v1/scrape \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: YOUR_API_KEY" \
+  -d '{"url": "https://example.com"}'</pre>
+                </div>
+                <div>
+                  <span class="text-cyan-400 font-bold block mb-1">Python (requests)</span>
+                  <pre class="bg-slate-900 p-3 rounded border border-slate-800 text-slate-300 overflow-x-auto" id="pythonSnippet">import requests
+
+res = requests.post(
+    "http://localhost:3001/v1/scrape",
+    headers={"X-API-Key": "YOUR_API_KEY"},
+    json={"url": "https://example.com"}
+)
+markdown = res.json()["markdown"]
+print(markdown)</pre>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+        </div>
+
+      </div>
+
+    </div>
+  </section>
+
+  <!-- Features Section (Bento Grid) -->
+  <section id="features" class="py-16 border-t border-slate-800 bg-slate-900/40">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="text-center max-w-2xl mx-auto mb-12">
+        <h2 class="text-3xl font-bold tracking-tight text-white">Engineered for High-Scale AI Workflows</h2>
+        <p class="mt-3 text-slate-400 text-sm">Everything you need to feed pure, high-signal data into your RAG indexers and agents.</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        
+        <!-- Feature 1 -->
+        <div class="bg-slate-850 border border-slate-800 rounded-xl p-6 hover:border-slate-700 transition-all duration-200">
+          <div class="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-4">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+          </div>
+          <h3 class="text-base font-semibold text-white">Automated Readability Extraction</h3>
+          <p class="mt-2 text-xs text-slate-400 leading-relaxed">
+            Mozilla Readability algorithms automatically isolate the article or documentation core, stripping headers, cookie consent overlays, and tracking junk.
+          </p>
+        </div>
+
+        <!-- Feature 2 -->
+        <div class="bg-slate-850 border border-slate-800 rounded-xl p-6 hover:border-slate-700 transition-all duration-200">
+          <div class="w-10 h-10 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 mb-4">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+          </div>
+          <h3 class="text-base font-semibold text-white">Bot Shield & Anti-Scrape Evasion</h3>
+          <p class="mt-2 text-xs text-slate-400 leading-relaxed">
+            Rotating browser fingerprints, realistic client headers, and adaptive request timeouts ensure reliable extraction without getting blocked by Cloudflare.
+          </p>
+        </div>
+
+        <!-- Feature 3 -->
+        <div class="bg-slate-850 border border-slate-800 rounded-xl p-6 hover:border-slate-700 transition-all duration-200">
+          <div class="w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-4">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          </div>
+          <h3 class="text-base font-semibold text-white">Up to 80% Token Reduction</h3>
+          <p class="mt-2 text-xs text-slate-400 leading-relaxed">
+            Feeding raw HTML into OpenAI or Claude burns millions of unnecessary tokens. MarkScrape converts DOM trees into compact Markdown, slashing your LLM bills.
+          </p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- Pricing Matrix Section -->
+  <section id="pricing" class="py-16 border-t border-slate-800 bg-slate-900">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="text-center max-w-2xl mx-auto mb-12">
+        <h2 class="text-3xl font-bold tracking-tight text-white">Transparent, Usage-Based Subscriptions</h2>
+        <p class="mt-3 text-slate-400 text-sm">No hidden seat taxes. Scale from your first prototype to millions of production scrapes.</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        
+        <!-- Starter Tier -->
+        <div class="bg-slate-850 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between hover:border-slate-700 transition-all duration-200">
+          <div>
+            <span class="text-xs font-mono uppercase text-slate-400 tracking-wider">Starter</span>
+            <div class="mt-2 flex items-baseline gap-1">
+              <span class="text-4xl font-bold text-white">$29</span>
+              <span class="text-xs text-slate-400 font-mono">/month</span>
+            </div>
+            <p class="mt-3 text-xs text-slate-400">Ideal for solo founders, side-projects, and niche RAG applications.</p>
+            
+            <ul class="mt-6 space-y-3 text-xs text-slate-300 font-mono border-t border-slate-800 pt-6">
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span><strong>15,000</strong> requests/month</span>
+              </li>
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span>Full Markdown + Metadata</span>
+              </li>
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span>Standard Concurrency (5 concurrent)</span>
+              </li>
+            </ul>
+          </div>
+
+          <button onclick="subscribeStripe('starter')" class="mt-8 w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded-xl text-xs transition-colors duration-150 cursor-pointer border border-slate-700">
+            Subscribe Starter
+          </button>
+        </div>
+
+        <!-- Growth Tier (Recommended) -->
+        <div class="relative bg-gradient-to-b from-slate-850 to-slate-900 border-2 border-emerald-500 rounded-2xl p-6 flex flex-col justify-between shadow-xl shadow-emerald-500/10">
+          <div class="absolute -top-3 left-1/2 -translate-x-1/2 bg-emerald-500 text-slate-950 font-bold text-[10px] font-mono uppercase px-3 py-0.5 rounded-full shadow">
+            Most Popular
+          </div>
+          <div>
+            <span class="text-xs font-mono uppercase text-emerald-400 tracking-wider">Growth</span>
+            <div class="mt-2 flex items-baseline gap-1">
+              <span class="text-4xl font-bold text-white">$79</span>
+              <span class="text-xs text-slate-400 font-mono">/month</span>
+            </div>
+            <p class="mt-3 text-xs text-slate-400">For fast-growing AI agents, market intelligence tools, and teams.</p>
+            
+            <ul class="mt-6 space-y-3 text-xs text-slate-300 font-mono border-t border-slate-800 pt-6">
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span><strong>50,000</strong> requests/month</span>
+              </li>
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span>Priority Anti-Bot Bypass</span>
+              </li>
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span>High Concurrency (25 concurrent)</span>
+              </li>
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span>Automated Webhook Sync</span>
+              </li>
+            </ul>
+          </div>
+
+          <button onclick="subscribeStripe('growth')" class="mt-8 w-full py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition-colors duration-150 cursor-pointer shadow-md shadow-emerald-500/20">
+            Subscribe Growth
+          </button>
+        </div>
+
+        <!-- Scale Tier -->
+        <div class="bg-slate-850 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between hover:border-slate-700 transition-all duration-200">
+          <div>
+            <span class="text-xs font-mono uppercase text-slate-400 tracking-wider">Scale</span>
+            <div class="mt-2 flex items-baseline gap-1">
+              <span class="text-4xl font-bold text-white">$199</span>
+              <span class="text-xs text-slate-400 font-mono">/month</span>
+            </div>
+            <p class="mt-3 text-xs text-slate-400">High-throughput data extraction for data pipelines & enterprise apps.</p>
+            
+            <ul class="mt-6 space-y-3 text-xs text-slate-300 font-mono border-t border-slate-800 pt-6">
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span><strong>200,000</strong> requests/month</span>
+              </li>
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span>Dedicated Proxy Pool Routing</span>
+              </li>
+              <li class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span>Unlimited Concurrency</span>
+              </li>
+            </ul>
+          </div>
+
+          <button onclick="subscribeStripe('scale')" class="mt-8 w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded-xl text-xs transition-colors duration-150 cursor-pointer border border-slate-700">
+            Subscribe Scale
+          </button>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- API Key Modal -->
+  <div id="keyModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div class="bg-slate-900 border border-slate-750 w-full max-w-md rounded-2xl p-6 shadow-2xl relative">
+      <div class="flex items-center justify-between pb-4 border-b border-slate-800">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+          MarkScrape API Key
+        </h3>
+        <button onclick="closeKeyModal()" class="text-slate-400 hover:text-white p-1 cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="mt-4 space-y-4 text-xs font-mono">
+        <div>
+          <span class="text-slate-400 block mb-1">Your Active API Key:</span>
+          <div class="flex items-center gap-2 bg-slate-950 p-2.5 rounded-lg border border-slate-800">
+            <input id="modalKeyInput" readonly type="text" class="w-full bg-transparent text-emerald-400 select-all focus:outline-none" value="Loading key...">
+            <button onclick="copyModalKey()" class="text-slate-400 hover:text-emerald-400 px-2 py-1 bg-slate-800 rounded cursor-pointer shrink-0">
+              Copy
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-slate-850 p-3 rounded-lg border border-slate-800 space-y-2">
+          <div class="flex justify-between text-slate-300">
+            <span>Tier:</span>
+            <span id="modalTierBadge" class="text-emerald-400 uppercase font-bold">FREE</span>
+          </div>
+          <div class="flex justify-between text-slate-300">
+            <span>Monthly Quota:</span>
+            <span id="modalQuotaText">1,000 requests</span>
+          </div>
+          <div class="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden">
+            <div id="modalQuotaBar" class="bg-emerald-400 h-full w-[2%]"></div>
+          </div>
+        </div>
+
+        <div class="pt-2 flex gap-2">
+          <button onclick="generateFreshKey()" class="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg cursor-pointer transition-colors">
+            Generate New Key
+          </button>
+          <a href="#pricing" onclick="closeKeyModal()" class="flex-1 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-center cursor-pointer transition-colors">
+            Upgrade Plan
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Minimal Footer -->
+  <footer class="mt-auto py-8 border-t border-slate-800 bg-slate-950 text-center text-xs text-slate-500 font-mono">
+    <div class="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div class="flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <span>MarkScrape API • Production Ready</span>
+      </div>
+      <div>
+        <span>Built with Fastify, Readability & Antigravity</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Application Logic -->
+  <script>
+    let activeApiKey = localStorage.getItem('markscrape_api_key') || null;
+    let currentRawMarkdown = "";
+    let activeTab = 'raw';
+
+    // Auto-initialize API Key on load
+    async function initApiKey() {
+      if (!activeApiKey) {
+        try {
+          const res = await fetch('/v1/keys', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Browser Session Key', tier: 'free' })
+          });
+          const data = await res.json();
+          if (data.key) {
+            activeApiKey = data.key;
+            localStorage.setItem('markscrape_api_key', activeApiKey);
+          }
+        } catch (e) {
+          console.warn("Could not auto-generate key:", e);
+        }
+      }
+      updateKeyUI();
+    }
+
+    function updateKeyUI() {
+      const modalKeyInput = document.getElementById('modalKeyInput');
+      const navKeyLabel = document.getElementById('navKeyLabel');
+      if (activeApiKey) {
+        modalKeyInput.value = activeApiKey;
+        const masked = activeApiKey.slice(0, 10) + '...' + activeApiKey.slice(-4);
+        navKeyLabel.textContent = masked;
+      }
+      updateCodeSnippets();
+    }
+
+    async function generateFreshKey() {
+      try {
+        const res = await fetch('/v1/keys', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Generated Key', tier: 'free' })
+        });
+        const data = await res.json();
+        if (data.key) {
+          activeApiKey = data.key;
+          localStorage.setItem('markscrape_api_key', activeApiKey);
+          updateKeyUI();
+          alert('New API Key generated successfully!');
+        }
+      } catch (err) {
+        alert('Failed to generate key: ' + err.message);
+      }
+    }
+
+    function setSampleUrl(url) {
+      document.getElementById('targetUrlInput').value = url;
+      updateCodeSnippets();
+    }
+
+    function updateCodeSnippets() {
+      const url = document.getElementById('targetUrlInput').value || 'https://example.com';
+      const key = activeApiKey || 'YOUR_API_KEY';
+      
+      document.getElementById('curlSnippet').textContent = 
+`curl -X POST http://localhost:3001/v1/scrape \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: ${key}" \\
+  -d '{"url": "${url}"}'`;
+
+      document.getElementById('pythonSnippet').textContent = 
+`import requests
+
+res = requests.post(
+    "http://localhost:3001/v1/scrape",
+    headers={"X-API-Key": "${key}"},
+    json={"url": "${url}"}
+)
+data = res.json()
+print(f"Title: {data['title']}")
+print(f"Markdown:\\n{data['markdown']}")`;
+    }
+
+    async function executeScrape() {
+      const urlInput = document.getElementById('targetUrlInput');
+      const url = urlInput.value.trim();
+      if (!url) return alert('Please enter a valid website URL.');
+
+      const scrapeBtn = document.getElementById('scrapeBtn');
+      const btnSpinner = document.getElementById('btnSpinner');
+      const btnText = document.getElementById('btnText');
+      const outputRaw = document.getElementById('outputRaw');
+      const outputRendered = document.getElementById('outputRendered');
+
+      // Loading state
+      scrapeBtn.disabled = true;
+      btnSpinner.classList.remove('hidden');
+      btnText.textContent = 'Extracting...';
+      outputRaw.textContent = `Scraping and converting ${url} to clean Markdown...`;
+      outputRendered.innerHTML = `<p class="text-slate-400">Extracting content...</p>`;
+
+      const startTime = performance.now();
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (activeApiKey) headers['X-API-Key'] = activeApiKey;
+
+        const res = await fetch('/v1/scrape', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ url })
+        });
+
+        const elapsed = Math.round(performance.now() - startTime);
+        const data = await res.json();
+
+        // Update metrics
+        document.getElementById('metricTime').textContent = `${elapsed} ms`;
+
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to extract content.');
+        }
+
+        currentRawMarkdown = data.markdown;
+        document.getElementById('metricStatus').innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> 200 OK`;
+        document.getElementById('metricWords').textContent = `${data.wordCount.toLocaleString()} words`;
+        document.getElementById('metricTokens').textContent = `${data.estimatedTokens.toLocaleString()} tokens`;
+
+        // Populate outputs
+        outputRaw.textContent = currentRawMarkdown;
+        outputRendered.innerHTML = marked.parse(currentRawMarkdown);
+
+        updateCodeSnippets();
+
+      } catch (err) {
+        document.getElementById('metricStatus').innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> Error`;
+        outputRaw.textContent = `Error: ${err.message}`;
+        outputRendered.innerHTML = `<p class="text-rose-400">Error: ${err.message}</p>`;
+      } finally {
+        scrapeBtn.disabled = false;
+        btnSpinner.classList.add('hidden');
+        btnText.textContent = 'Scrape to Markdown';
+      }
+    }
+
+    function switchTab(tab) {
+      activeTab = tab;
+      const rawBtn = document.getElementById('tabRawBtn');
+      const renBtn = document.getElementById('tabRenderedBtn');
+      const codBtn = document.getElementById('tabCodeBtn');
+
+      const rawEl = document.getElementById('outputRaw');
+      const renEl = document.getElementById('outputRendered');
+      const codEl = document.getElementById('outputCode');
+
+      [rawEl, renEl, codEl].forEach(el => el.classList.add('hidden'));
+      [rawBtn, renBtn, codBtn].forEach(b => {
+        b.className = 'px-3 py-1 text-xs font-medium rounded-md text-slate-400 hover:text-white cursor-pointer transition-colors';
+      });
+
+      if (tab === 'raw') {
+        rawEl.classList.remove('hidden');
+        rawBtn.className = 'px-3 py-1 text-xs font-medium rounded-md bg-slate-800 text-white cursor-pointer transition-colors';
+      } else if (tab === 'rendered') {
+        renEl.classList.remove('hidden');
+        renBtn.className = 'px-3 py-1 text-xs font-medium rounded-md bg-slate-800 text-white cursor-pointer transition-colors';
+      } else if (tab === 'code') {
+        codEl.classList.remove('hidden');
+        codBtn.className = 'px-3 py-1 text-xs font-medium rounded-md bg-slate-800 text-white cursor-pointer transition-colors';
+      }
+    }
+
+    function copyOutput() {
+      let textToCopy = currentRawMarkdown;
+      if (activeTab === 'code') {
+        textToCopy = document.getElementById('curlSnippet').textContent;
+      }
+      navigator.clipboard.writeText(textToCopy);
+      const copyLabel = document.getElementById('copyLabel');
+      copyLabel.textContent = 'Copied!';
+      setTimeout(() => copyLabel.textContent = 'Copy', 1800);
+    }
+
+    function openKeyModal() {
+      document.getElementById('keyModal').classList.remove('hidden');
+    }
+
+    function closeKeyModal() {
+      document.getElementById('keyModal').classList.add('hidden');
+    }
+
+    function copyModalKey() {
+      const key = document.getElementById('modalKeyInput').value;
+      navigator.clipboard.writeText(key);
+      alert('API Key copied to clipboard!');
+    }
+
+    async function subscribeStripe(tier) {
+      const email = prompt("Enter your email for the subscription invoice:", "developer@example.com");
+      if (!email) return;
+
+      try {
+        const res = await fetch('/v1/billing/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tier, customerEmail: email })
+        });
+        const data = await res.json();
+        if (data.url) {
+          window.location.href = data.url;
+        } else {
+          alert(`Checkout Session created for ${tier.toUpperCase()} tier ($${data.amount/100}/mo)!`);
+        }
+      } catch (e) {
+        alert("Failed to create Stripe checkout session: " + e.message);
+      }
+    }
+
+    // Initialize on page load
+    initApiKey();
+  </script>
+</body>
+</html>
