@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MarkScrape — Web-to-Markdown &amp; PDF API for AI &amp; LLMs</title>
   <meta name="description" content="Extract clean, token-efficient Markdown, links, and PDF text from any web page in milliseconds. Built for OpenAI, Claude, Gemini, and RAG pipelines.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2322C55E'%3E%3Cpath d='M13 10V3L4 14h7v7l9-11h-7z'/%3E%3C/svg%3E">
 
   <!-- Google Fonts: IBM Plex Sans & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -379,98 +380,59 @@
     </div>
   </section>
 
-  <!-- Pricing Matrix Section -->
+  <!-- Pricing / Freemium Section -->
   <section id="pricing" class="py-16 border-t border-slate-800 bg-slate-900">
-    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
       <div class="text-center max-w-2xl mx-auto mb-12">
-        <h2 class="text-3xl font-bold tracking-tight text-white">Transparent, Usage-Based Subscriptions</h2>
-        <p class="mt-3 text-slate-400 text-sm">Start free in the playground. Upgrade anytime via Stripe when scaling to production.</p>
+        <h2 class="text-3xl font-bold tracking-tight text-white">Simple Freemium Access</h2>
+        <p class="mt-3 text-slate-400 text-sm">Start building for free today with zero credit card friction. Paid high-concurrency plans launch soon.</p>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <!-- Free Tier -->
-        <div class="bg-slate-850 border border-emerald-500/50 rounded-2xl p-6 flex flex-col justify-between shadow-lg shadow-emerald-500/5">
+        <div class="bg-slate-850 border-2 border-emerald-500 rounded-2xl p-6 flex flex-col justify-between shadow-xl shadow-emerald-500/10">
           <div>
             <div class="flex items-center justify-between">
               <span class="text-xs font-mono uppercase text-emerald-400 tracking-wider">Free Tier</span>
-              <span class="text-[10px] font-mono uppercase bg-emerald-950 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full">Active</span>
+              <span class="text-[10px] font-mono uppercase bg-emerald-950 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full">Active Now</span>
             </div>
             <div class="mt-2 flex items-baseline gap-1">
               <span class="text-4xl font-bold text-white">$0</span>
-              <span class="text-xs text-slate-400 font-mono">/unrestricted</span>
+              <span class="text-xs text-slate-400 font-mono">/month</span>
             </div>
-            <p class="mt-3 text-xs text-slate-400">Zero-cost evaluation mode for playground scraping and integration testing.</p>
+            <p class="mt-3 text-xs text-slate-400">Everything you need to build, test, and integrate MarkScrape into your AI apps.</p>
             <ul class="mt-6 space-y-3 text-xs text-slate-300 font-mono border-t border-slate-800 pt-6">
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Instant API Key</span></li>
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Markdown, Links &amp; PDF</span></li>
+              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Instant API Key + Keyless <code>/r/*</code></span></li>
+              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Markdown, Links, HTML &amp; PDF</span></li>
+              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Site Mapper &amp; Batch (25 URLs)</span></li>
               <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>No Credit Card Required</span></li>
             </ul>
           </div>
-          <a href="#playground" class="mt-8 w-full py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold rounded-xl text-xs text-center transition-colors cursor-pointer">
-            Use Free Playground
+          <a href="#playground" class="mt-8 w-full py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs text-center transition-colors cursor-pointer">
+            Start Using Free
           </a>
         </div>
 
-        <!-- Starter Tier -->
-        <div class="bg-slate-850 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between hover:border-slate-700 transition-colors">
+        <!-- Pro / Scale (Coming Soon) -->
+        <div class="bg-slate-850 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between">
           <div>
-            <span class="text-xs font-mono uppercase text-slate-400 tracking-wider">Starter</span>
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-mono uppercase text-slate-400 tracking-wider">Pro &amp; Scale</span>
+              <span class="text-[10px] font-mono uppercase bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 rounded-full">Coming Soon</span>
+            </div>
             <div class="mt-2 flex items-baseline gap-1">
-              <span class="text-4xl font-bold text-white">$29</span>
+              <span class="text-4xl font-bold text-white">$29+</span>
               <span class="text-xs text-slate-400 font-mono">/month</span>
             </div>
-            <p class="mt-3 text-xs text-slate-400">Ideal for solo founders, side-projects, and niche RAG applications.</p>
+            <p class="mt-3 text-xs text-slate-400">For production teams needing dedicated proxy pools, high concurrency, and SLAs.</p>
             <ul class="mt-6 space-y-3 text-xs text-slate-300 font-mono border-t border-slate-800 pt-6">
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span><strong>15,000</strong> requests/mo</span></li>
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>JS Rendering + PDF</span></li>
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>5 Concurrent Requests</span></li>
+              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>15,000 – 200,000+ requests/mo</span></li>
+              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Managed Headless JS &amp; Proxies</span></li>
+              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Async Full-Site Crawling</span></li>
             </ul>
           </div>
-          <button type="button" onclick="openCheckoutModal('starter')" class="mt-8 w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
-            Subscribe Starter
-          </button>
-        </div>
-
-        <!-- Growth Tier -->
-        <div class="relative bg-gradient-to-b from-slate-850 to-slate-900 border-2 border-emerald-500 rounded-2xl p-6 flex flex-col justify-between shadow-xl shadow-emerald-500/10">
-          <div class="absolute -top-3 left-1/2 -translate-x-1/2 bg-emerald-500 text-slate-950 font-bold text-[10px] font-mono uppercase px-3 py-0.5 rounded-full shadow">
-            Most Popular
-          </div>
-          <div>
-            <span class="text-xs font-mono uppercase text-emerald-400 tracking-wider">Growth</span>
-            <div class="mt-2 flex items-baseline gap-1">
-              <span class="text-4xl font-bold text-white">$79</span>
-              <span class="text-xs text-slate-400 font-mono">/month</span>
-            </div>
-            <p class="mt-3 text-xs text-slate-400">For fast-growing AI agents, market intelligence tools, and teams.</p>
-            <ul class="mt-6 space-y-3 text-xs text-slate-300 font-mono border-t border-slate-800 pt-6">
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span><strong>50,000</strong> requests/mo</span></li>
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Priority JS Rendering</span></li>
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>25 Concurrent Requests</span></li>
-            </ul>
-          </div>
-          <button type="button" onclick="openCheckoutModal('growth')" class="mt-8 w-full py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition-colors cursor-pointer shadow-md shadow-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300">
-            Subscribe Growth
-          </button>
-        </div>
-
-        <!-- Scale Tier -->
-        <div class="bg-slate-850 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between hover:border-slate-700 transition-colors">
-          <div>
-            <span class="text-xs font-mono uppercase text-slate-400 tracking-wider">Scale</span>
-            <div class="mt-2 flex items-baseline gap-1">
-              <span class="text-4xl font-bold text-white">$199</span>
-              <span class="text-xs text-slate-400 font-mono">/month</span>
-            </div>
-            <p class="mt-3 text-xs text-slate-400">High-throughput data extraction for data pipelines &amp; enterprise apps.</p>
-            <ul class="mt-6 space-y-3 text-xs text-slate-300 font-mono border-t border-slate-800 pt-6">
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span><strong>200,000</strong> requests/mo</span></li>
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Dedicated Concurrency</span></li>
-              <li class="flex items-center gap-2"><svg class="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Priority Support</span></li>
-            </ul>
-          </div>
-          <button type="button" onclick="openCheckoutModal('scale')" class="mt-8 w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
-            Subscribe Scale
+          <button type="button" onclick="showToast('Paid Pro plans are not enabled yet — enjoy full Free mode for now!')" class="mt-8 w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-750 text-slate-300 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
+            Notify Me Later
           </button>
         </div>
       </div>
@@ -514,33 +476,11 @@
           <button type="button" onclick="generateFreshKey()" class="flex-1 min-h-[40px] py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg cursor-pointer transition-colors">
             Generate New Key
           </button>
-          <a href="#pricing" onclick="closeKeyModal()" class="flex-1 min-h-[40px] py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-center flex items-center justify-center cursor-pointer transition-colors">
-            View Paid Plans
-          </a>
+          <button type="button" onclick="closeKeyModal()" class="flex-1 min-h-[40px] py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg cursor-pointer transition-colors">
+            Done
+          </button>
         </div>
       </div>
-    </div>
-  </div>
-
-  <!-- Stripe Checkout Modal (Replaces window.prompt) -->
-  <div id="checkoutModal" role="dialog" aria-modal="true" aria-labelledby="checkoutModalTitle" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-    <div class="bg-slate-900 border border-slate-700 w-full max-w-md rounded-2xl p-6 shadow-2xl">
-      <div class="flex items-center justify-between pb-4 border-b border-slate-800">
-        <h3 id="checkoutModalTitle" class="text-base font-bold text-white">Subscribe to <span id="checkoutTierName" class="text-emerald-400 uppercase">Starter</span></h3>
-        <button type="button" aria-label="Close Checkout Modal" onclick="closeCheckoutModal()" class="text-slate-400 hover:text-white p-1.5 rounded-lg cursor-pointer">
-          <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
-        </button>
-      </div>
-      <form onsubmit="event.preventDefault(); submitStripeCheckout();" class="mt-4 space-y-4">
-        <div>
-          <label for="checkoutEmailInput" class="block text-xs font-mono text-slate-300 mb-1.5">Billing Email Address</label>
-          <input id="checkoutEmailInput" type="email" required placeholder="founder@company.com" class="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/40">
-        </div>
-        <div class="flex gap-2">
-          <button type="button" onclick="closeCheckoutModal()" class="flex-1 min-h-[42px] bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold cursor-pointer">Cancel</button>
-          <button id="checkoutSubmitBtn" type="submit" class="flex-1 min-h-[42px] bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-bold cursor-pointer">Continue to Stripe</button>
-        </div>
-      </form>
     </div>
   </div>
 
@@ -834,55 +774,27 @@ print(data["markdown"])`;
       setTimeout(() => copyLabel.textContent = 'Copy', 1800);
     }
 
-    function openKeyModal() { document.getElementById('keyModal').classList.remove('hidden'); }
+    async function openKeyModal() {
+      document.getElementById('keyModal').classList.remove('hidden');
+      if (!activeApiKey) return;
+      try {
+        const res = await fetch('/v1/keys/usage', { headers: { 'X-API-Key': activeApiKey } });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.usage) {
+          document.getElementById('modalTierBadge').textContent = String(data.usage.tier || 'free').toUpperCase();
+          document.getElementById('modalQuotaText').textContent = `${Number(data.usage.used).toLocaleString()} used / ${Number(data.usage.limit).toLocaleString()}`;
+        }
+      } catch {}
+    }
     function closeKeyModal() { document.getElementById('keyModal').classList.add('hidden'); }
     function copyModalKey() {
       navigator.clipboard.writeText(document.getElementById('modalKeyInput').value);
       showToast('API Key copied to clipboard');
     }
 
-    function openCheckoutModal(tier) {
-      selectedCheckoutTier = tier;
-      document.getElementById('checkoutTierName').textContent = tier.toUpperCase();
-      document.getElementById('checkoutModal').classList.remove('hidden');
-      document.getElementById('checkoutEmailInput').focus();
-    }
-    function closeCheckoutModal() {
-      document.getElementById('checkoutModal').classList.add('hidden');
-    }
-
-    async function submitStripeCheckout() {
-      const email = document.getElementById('checkoutEmailInput').value.trim();
-      const btn = document.getElementById('checkoutSubmitBtn');
-      btn.disabled = true;
-      btn.textContent = 'Creating session...';
-
-      try {
-        const res = await fetch('/v1/billing/checkout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tier: selectedCheckoutTier, customerEmail: email })
-        });
-        const data = await res.json();
-        closeCheckoutModal();
-        if (data.checkoutUrl) {
-          showToast(`Stripe session ready for ${selectedCheckoutTier.toUpperCase()} ($${data.amount / 100}/mo)`);
-        } else {
-          throw new Error(data.error || 'Checkout failed');
-        }
-      } catch (e) {
-        showToast('Checkout error: ' + e.message, 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Continue to Stripe';
-      }
-    }
-
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        closeKeyModal();
-        closeCheckoutModal();
-      }
+      if (e.key === 'Escape') closeKeyModal();
     });
 
     initApiKey();
