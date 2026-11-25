@@ -416,8 +416,13 @@ export const apiKeyPlugin: FastifyPluginAsync = async (fastify: FastifyInstance)
       }
     );
 
-    // GET /keys: List all keys (masked prefix only)
-    fastify.get(`${prefix}/keys`, async (_request, reply) => {
+    // GET /keys: List all keys (requires admin secret in production or when ADMIN_SECRET is set)
+    fastify.get(`${prefix}/keys`, async (request, reply) => {
+      const adminSecret = process.env.ADMIN_SECRET;
+      const requireAdmin = process.env.NODE_ENV === "production" || Boolean(adminSecret);
+      if (requireAdmin && (!adminSecret || request.headers["x-admin-secret"] !== adminSecret)) {
+        return reply.status(403).send({ success: false, error: "Forbidden: Admin secret required to list keys." });
+      }
       const keys = await listApiKeys();
       return reply.send({ success: true, count: keys.length, keys });
     });
@@ -451,8 +456,13 @@ export const apiKeyPlugin: FastifyPluginAsync = async (fastify: FastifyInstance)
       });
     });
 
-    // DELETE /keys/:id: Revoke an API key
+    // DELETE /keys/:id: Revoke an API key (requires admin secret in production or when ADMIN_SECRET is set)
     fastify.delete<{ Params: { id: string } }>(`${prefix}/keys/:id`, async (request, reply) => {
+      const adminSecret = process.env.ADMIN_SECRET;
+      const requireAdmin = process.env.NODE_ENV === "production" || Boolean(adminSecret);
+      if (requireAdmin && (!adminSecret || request.headers["x-admin-secret"] !== adminSecret)) {
+        return reply.status(403).send({ success: false, error: "Forbidden: Admin secret required to revoke keys." });
+      }
       const { id } = request.params;
       await revokeApiKey(id);
       return reply.send({ success: true, message: `API key ${id} revoked successfully.` });

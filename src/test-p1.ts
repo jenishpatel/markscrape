@@ -34,7 +34,13 @@ async function runP1Tests() {
   assert.equal(adminAttempt.statusCode, 201);
   const adminBody = JSON.parse(adminAttempt.body);
   assert.equal(adminBody.key.tier, "scale", "Authorized admin must be allowed to mint 'scale' key");
-  console.log("✓ Authorized admin with x-admin-secret successfully minted 'scale' key.\n");
+  console.log("✓ Authorized admin with x-admin-secret successfully minted 'scale' key.");
+
+  const unauthList = await app.inject({ method: "GET", url: "/v1/keys" });
+  assert.equal(unauthList.statusCode, 403, "GET /v1/keys must return 403 when ADMIN_SECRET is set");
+  const unauthDel = await app.inject({ method: "DELETE", url: `/v1/keys/${adminBody.id}` });
+  assert.equal(unauthDel.statusCode, 403, "DELETE /v1/keys/:id must return 403 when ADMIN_SECRET is set");
+  console.log("✓ Unauthenticated GET /v1/keys and DELETE /v1/keys/:id blocked (403).\n");
   delete process.env.ADMIN_SECRET;
 
   // 2. Test formats (markdown, html, links) & SQLite cache

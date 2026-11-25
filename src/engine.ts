@@ -48,6 +48,33 @@ export interface ScrapeResult {
 }
 
 const MAX_PAYLOAD_BYTES = 10 * 1024 * 1024; // 10 MB limit
+const MAX_REDIRECTS = 5;
+
+async function safeFetch(initialUrl: string, accept: string, timeoutMs = 15000): Promise<Response> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await validateTargetUrl(currentUrl);
+    const res = await fetch(currentUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        Accept: accept,
+        "Accept-Language": "en-US,en;q=0.9",
+        "Cache-Control": "no-cache",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) break;
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error(`Too many HTTP redirects (max ${MAX_REDIRECTS}).`);
+}
 const DEFAULT_NOISE_SELECTORS = [
   '[class*="cookie-banner"]',
   '[id*="cookie-banner"]',
@@ -319,17 +346,11 @@ export async function scrapeUrlToMarkdown(
     if (renderJs) {
       html = await fetchHtmlWithBrowser(normalizedUrl);
     } else {
-      const response = await fetch(normalizedUrl, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,*/*;q=0.8",
-          "Accept-Language": "en-US,en;q=0.9",
-          "Cache-Control": "no-cache",
-        },
-        redirect: "follow",
-        signal: AbortSignal.timeout(15000),
-      });
+      const response = await safeFetch(
+        normalizedUrl,
+        "text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,*/*;q=0.8",
+        15000
+      );
 
       if (!response.ok) {
         throw new Error(`Target returned HTTP status ${response.status}: ${response.statusText}`);

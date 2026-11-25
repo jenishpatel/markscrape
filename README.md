@@ -1,100 +1,86 @@
-# ⚡ MarkScrape — High-Speed Web-to-Markdown Scraper API for AI
+# ⚡ MarkScrape
 
-MarkScrape extracts clean, LLM-optimized Markdown from any web page, automatically stripping ads, tracking scripts, and navigation clutter to save token costs and prevent AI hallucinations.
+Fast, self-hostable **Web-to-Markdown, PDF & `llms.txt` API** for AI agents and RAG pipelines.
+
+Built with TypeScript, Fastify, Mozilla Readability, `turndown-plugin-gfm`, SQLite WAL caching, and an SSRF security firewall—with **zero credit multipliers**.
+
+---
+
+## ✨ Features
+
+* **Clean GFM Markdown:** Preserves Markdown tables (`| col | col |`) and `<pre><code>` language fences (` ```typescript `, ` ```python `).
+* **Zero-Friction `GET /r/*`:** Hit `GET /r/https://example.com` in any browser or `curl` to get raw `text/markdown` instantly.
+* **Custom CSS Selectors:** Pass `includeSelector` / `excludeSelectors` (and auto-strips common cookie banners).
+* **Headless JS & PDF Support:** Optional `renderJs: true` via `playwright-core` for SPAs, plus automatic PDF-to-text via `unpdf`.
+* **Site Mapper, Batch & Auto-`llms.txt`:** `POST /v1/map`, `POST /v1/batch/scrape` (up to 25 URLs), and `POST /v1/llms-txt` (`llms.txt` + `llms-full.txt`).
+* **Heading-Aware RAG Chunking:** Pass `chunkSize` to get clean chunks split on `#` / `##` / `###` boundaries.
+* **Security Hardened:** DNS-resolving SSRF firewall (blocks loopback, private LANs, cloud metadata `169.254.169.254`, and unsafe redirects), 10 MB payload cap, SHA-256 hashed API keys, and DOMPurify-sanitized playground preview.
 
 ---
 
 ## 🚀 Quick Start
 
-### 1. Install Dependencies
 ```bash
 pnpm install
-```
-
-### 2. Run Test Suites
-```bash
-# Verify billing & webhook lifecycle
-pnpm exec tsx src/test-billing.ts
-
-# Verify API key auth & quota enforcement
-pnpm exec tsx src/verifier-test-suite.ts
-```
-
-### 3. Start the API Server
-```bash
 pnpm run dev
 ```
-The server will start on `http://localhost:3001`.
+
+Open **[http://localhost:3001](http://localhost:3001)** for the interactive Playground UI.
+
+### Docker (1-Command Run)
+```bash
+docker build -t markscrape .
+docker run -p 3001:3001 -e ADMIN_SECRET=your_secret markscrape
+```
 
 ---
 
 ## 📡 API Reference
 
-### 1. Scrape Endpoint (Protected)
-`POST /v1/scrape`
-
-Headers:
-- `X-API-Key: mk_live_...` (or `Authorization: Bearer mk_live_...`)
-
-Request Body:
-```json
-{
-  "url": "https://example.com"
-}
+### 1. Instant URL Reader (Keyless)
+```bash
+curl http://localhost:3001/r/https://example.com
 ```
 
-Response:
-```json
-{
-  "success": true,
-  "url": "https://example.com",
-  "title": "Example Domain",
-  "markdown": "This domain is for use in documentation...",
-  "textLength": 1420,
-  "wordCount": 240,
-  "estimatedTokens": 355,
-  "extractedAt": "2026-11-17T02:00:00.000Z"
-}
+### 2. Full Scrape (`POST /v1/scrape`)
+```bash
+curl -X POST http://localhost:3001/v1/scrape \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: mk_live_..." \
+  -d '{
+    "url": "https://example.com",
+    "formats": ["markdown", "links"],
+    "onlyMainContent": true,
+    "renderJs": false,
+    "chunkSize": 1000,
+    "maxAge": 300
+  }'
 ```
 
-Rate Limit Response Headers:
-- `X-RateLimit-Limit`: Total monthly quota (e.g. 15,000)
-- `X-RateLimit-Remaining`: Requests remaining in the current billing cycle
-- `X-RateLimit-Used`: Requests used so far
-- `X-RateLimit-Tier`: Current plan (`starter`, `growth`, `scale`, `free`)
+### 3. Site Mapper, Batch & `llms.txt`
+* `POST /v1/map` — `{ "url": "https://docs.example.com", "limit": 100 }`
+* `POST /v1/batch/scrape` — `{ "urls": ["https://...", "https://..."] }` *(max 25)*
+* `POST /v1/llms-txt` — `{ "url": "https://docs.example.com", "limit": 15 }`
 
 ---
 
-### 2. API Key Management
-* `POST /v1/keys`: Create a new API key (`{ name: "My App", tier: "starter" }`)
-* `GET /v1/keys`: List all keys (masked prefix only, hashed secrets protected)
-* `GET /v1/keys/usage`: Inspect remaining monthly quota and billing cycle rollover
-* `DELETE /v1/keys/:id`: Revoke an API key
+## 🔒 Production Security Checklist
+
+Before exposing MarkScrape on the public internet:
+1. Set `NODE_ENV=production` and a strong `ADMIN_SECRET` in `.env` (locks down `POST /v1/keys` to `free` tier only and requires `x-admin-secret` on `GET /v1/keys` and `DELETE /v1/keys/:id`).
+2. Lower the global IP rate limit in `src/index.ts` (e.g. `60/min`) and put Cloudflare in front of your domain.
 
 ---
 
-### 3. Stripe Billing & Subscriptions
-* `GET /v1/billing/plans`: View active subscription tiers and request allowances
-* `POST /v1/billing/checkout`: Create a Stripe Checkout session (`{ tier: "starter", customerEmail: "user@example.com" }`)
-* `POST /v1/billing/webhook`: Handles Stripe subscription events (`checkout.session.completed`, `customer.subscription.deleted`)
+## 🧪 Tests
 
----
+```bash
+pnpm run build
+pnpm run test
+pnpm run test:e2e
+pnpm exec tsx src/test-ab-pro.ts
+pnpm exec tsx src/test-p2-freemium.ts
+```
 
-## 💰 Subscription Plans
-
-| Plan | Price | Monthly Quota | Features |
-| :--- | :--- | :--- | :--- |
-| **Free** | **$0** | 1,000 requests | Community support, standard speed |
-| **Starter** | **$29 / mo** | 15,000 requests | Full markdown extraction, token counters |
-| **Growth** | **$79 / mo** | 50,000 requests | Priority processing, higher concurrency |
-| **Scale** | **$199 / mo** | 200,000 requests | Dedicated rate limits, direct support |
-
----
-
-## 🗺️ Project Milestones
-- [x] **Phase 1:** Core web-to-markdown extraction engine (`src/engine.ts`).
-- [x] **Phase 2:** API Key authentication, SHA-256 storage & monthly quota limiter (`src/keys.ts`).
-- [x] **Phase 2:** Stripe Checkout sessions & subscription webhook listeners (`src/billing.ts`).
-- [x] **Phase 2:** Automated end-to-end test suite (`src/verifier-test-suite.ts`).
-- [ ] **Phase 3:** Developer landing page & live interactive demo playground.
-- [ ] **Phase 4:** Production deployment to Vercel/Railway + Stripe live keys.
+## 📄 License
+[MIT](LICENSE)
