@@ -48,7 +48,25 @@ async function runPhaseABTests() {
   assert.ok(parsed.chunks && parsed.chunks.length >= 2, "Should split into >= 2 heading chunks");
   assert.equal(parsed.chunks[0].heading, "MarkScrape SDK");
   assert.equal(parsed.chunks[1].heading, "Quick Example");
-  console.log(`✓ Split cleanly into ${parsed.chunks.length} heading-aware chunks.\n`);
+  console.log(`✓ Split cleanly into ${parsed.chunks.length} heading-aware chunks.`);
+
+  // 2b. Layout table fallback (no <th>) must NOT leak raw <table>/<td> HTML
+  const layoutHtml = `<html><body><table><tbody><tr><td>1.</td><td><a href="https://news.ycombinator.com/item?id=1">Show HN: MarkScrape</a></td></tr><tr><td>2.</td><td>Second item</td></tr></tbody></table></body></html>`;
+  const layoutParsed = parseHtmlToMarkdown(layoutHtml, "https://news.ycombinator.com", { onlyMainContent: false });
+  assert.ok(!/<table|<tr|<td/i.test(layoutParsed.markdown), `Layout table leaked raw HTML: ${layoutParsed.markdown}`);
+  assert.ok(layoutParsed.markdown.includes("Show HN: MarkScrape"), "Layout table text must be preserved");
+  console.log("✓ Layout <table> without <th> converted cleanly without raw HTML.");
+
+  // 2c. Multi-row GFM table split preserves header in every table chunk
+  const bigTableMd = "# Pricing\n\n| Tier | Limit |\n| --- | --- |\n" + Array.from({ length: 12 }, (_, i) => `| Tier-${i} | ${i * 1000} reqs |`).join("\n");
+  const tableChunks = chunkMarkdownByHeading(bigTableMd, 200);
+  assert.ok(tableChunks.length >= 2, "Large table should split into >= 2 chunks");
+  for (const c of tableChunks) {
+    if (c.content.includes("| ")) {
+      assert.ok(c.content.includes("| Tier | Limit |"), `Table chunk missing header:\n${c.content}`);
+    }
+  }
+  console.log(`✓ Split large GFM table across ${tableChunks.length} chunks with header preserved in each.\n`);
 
   // 3. Phase B.2: Auto-llms.txt Generator (Unit + Route)
   console.log("Test 3: Auto-llms.txt Generator (POST /v1/llms-txt)");
@@ -63,7 +81,9 @@ async function runPhaseABTests() {
   await app.ready();
 
   const keyRes = await app.inject({ method: "POST", url: "/v1/keys", payload: { name: "AB Test" } });
-  const { apiKey } = JSON.parse(keyRes.body);
+  const keyBody = JSON.parse(keyRes.body);
+  assert.equal("hashedKey" in keyBody.key, false, "POST /v1/keys must not expose hashedKey");
+  const { apiKey } = keyBody;
 
   const llmsRes = await app.inject({
     method: "POST",

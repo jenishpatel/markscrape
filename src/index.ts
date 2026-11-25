@@ -11,6 +11,7 @@ import {
   generateApiKey,
   updateApiKeyTier,
   findKeyByCustomer,
+  recordUsage,
 } from "./keys.js";
 import { billingPlugin, onBillingEvent } from "./billing.js";
 
@@ -46,6 +47,15 @@ await server.register(rateLimit, {
 
 // Register API key management plugin
 await server.register(apiKeyPlugin);
+
+// Refund optimistic API quota on failed requests (400/422/500) so users are only charged on success
+server.addHook("onSend", async (request, reply) => {
+  if (request.apiKey && reply.statusCode >= 400 && request.method !== "GET" && !request.url.includes("/usage")) {
+    const meter = await recordUsage(request.apiKey.id, -1);
+    reply.header("X-RateLimit-Remaining", meter.remaining);
+    reply.header("X-RateLimit-Used", meter.used);
+  }
+});
 
 // Register Stripe billing plugin
 await server.register(billingPlugin);

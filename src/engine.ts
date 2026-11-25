@@ -50,7 +50,7 @@ export interface ScrapeResult {
 const MAX_PAYLOAD_BYTES = 10 * 1024 * 1024; // 10 MB limit
 const MAX_REDIRECTS = 5;
 
-async function safeFetch(initialUrl: string, accept: string, timeoutMs = 15000): Promise<Response> {
+async function safeFetch(initialUrl: string, accept: string, timeoutMs = 25000): Promise<Response> {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await validateTargetUrl(currentUrl);
@@ -104,6 +104,35 @@ turndown.addRule("fencedCodeWithLang", {
   },
 });
 
+// Convert non-GFM layout tables (no <thead> or <th>, e.g. Hacker News) into clean text instead of raw HTML
+function isLayoutTable(node: any): boolean {
+  if (node.nodeName !== "TABLE") return false;
+  if (node.querySelector("thead")) return false;
+  const firstRow = node.querySelector("tr");
+  return !firstRow || !firstRow.querySelector("th");
+}
+
+turndown.addRule("layoutTable", {
+  filter: (node: any) => isLayoutTable(node),
+  replacement: (content: string) => `\n\n${content.replace(/\n{3,}/g, "\n\n").trim()}\n\n`,
+});
+
+turndown.addRule("layoutTableRow", {
+  filter: (node: any) => node.nodeName === "TR" && isLayoutTable(node.closest("table")),
+  replacement: (content: string) => {
+    const clean = content.replace(/\s+/g, " ").trim();
+    return clean ? `${clean}\n` : "";
+  },
+});
+
+turndown.addRule("layoutTableCell", {
+  filter: (node: any) => (node.nodeName === "TD" || node.nodeName === "TH") && isLayoutTable(node.closest("table")),
+  replacement: (content: string) => {
+    const clean = content.replace(/\n+/g, " ").trim();
+    return clean ? `${clean} ` : "";
+  },
+});
+
 function findBrowserExecutable(): string | undefined {
   const candidates = [
     process.env.CHROME_PATH,
@@ -137,8 +166,12 @@ async function fetchHtmlWithBrowser(url: string): Promise<string> {
       userAgent:
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     });
+    // Skip heavy non-text assets so JS rendering stays fast
+    await page.route("**/*", (route) =>
+      ["image", "media", "font"].includes(route.request().resourceType()) ? route.abort() : route.continue()
+    );
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 });
-    await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(400);
     const html = await page.content();
     if (html.length > MAX_PAYLOAD_BYTES) {
       throw new Error("Rendered DOM exceeded 10 MB limit.");
@@ -204,28 +237,52 @@ export function chunkMarkdownByHeading(markdown: string, maxChunkSize = 1000): M
       });
       continue;
     }
-    // Split oversized section on paragraph boundaries
+    // Split oversized section on paragraph boundaries while keeping Markdown tables intact
     const paragraphs = sec.text.split(/\n\n+/);
     let current = "";
-    for (const para of paragraphs) {
-      if (current && current.length + para.length + 2 > limit) {
+    const pushChunk = (text: string) => {
+      const trimmed = text.trim();
+      if (trimmed) {
         chunks.push({
           heading: sec.heading,
-          content: current.trim(),
-          estimatedTokens: Math.ceil(current.trim().length / 4),
+          content: trimmed,
+          estimatedTokens: Math.ceil(trimmed.length / 4),
         });
+      }
+    };
+
+    for (const para of paragraphs) {
+      const paraLines = para.split("\n");
+      const isTable = paraLines.length >= 2 && paraLines[0].trim().startsWith("|") && /^\|[\s:-]+\|/.test(paraLines[1].trim());
+
+      if (isTable && para.length > limit) {
+        if (current) {
+          pushChunk(current);
+          current = "";
+        }
+        // Repeat table header + separator on every split table chunk so no row is orphaned
+        const tableHeader = `${paraLines[0]}\n${paraLines[1]}`;
+        let tableBuf = tableHeader;
+        for (const row of paraLines.slice(2)) {
+          if (tableBuf.length + row.length + 1 > limit && tableBuf !== tableHeader) {
+            pushChunk(tableBuf);
+            tableBuf = `${tableHeader}\n${row}`;
+          } else {
+            tableBuf += `\n${row}`;
+          }
+        }
+        pushChunk(tableBuf);
+        continue;
+      }
+
+      if (current && current.length + para.length + 2 > limit) {
+        pushChunk(current);
         current = para;
       } else {
         current = current ? `${current}\n\n${para}` : para;
       }
     }
-    if (current.trim()) {
-      chunks.push({
-        heading: sec.heading,
-        content: current.trim(),
-        estimatedTokens: Math.ceil(current.trim().length / 4),
-      });
-    }
+    pushChunk(current);
   }
   return chunks;
 }
@@ -349,7 +406,7 @@ export async function scrapeUrlToMarkdown(
       const response = await safeFetch(
         normalizedUrl,
         "text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,*/*;q=0.8",
-        15000
+        25000
       );
 
       if (!response.ok) {

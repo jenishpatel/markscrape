@@ -399,11 +399,12 @@ export const apiKeyPlugin: FastifyPluginAsync = async (fastify: FastifyInstance)
           customerEmail,
         });
 
+        const { hashedKey: _omitted, ...publicRecord } = record;
         return reply.status(201).send({
           success: true,
           message: "API key generated successfully. Store this key safely; it will not be displayed again.",
           apiKey: rawKey,
-          key: record,
+          key: publicRecord,
           rawKey,
           id: record.id,
           name: record.name,
