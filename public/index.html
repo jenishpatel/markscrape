@@ -197,6 +197,14 @@
           >
             <span>Map Site</span>
           </button>
+          <button
+            id="llmsBtn"
+            type="button"
+            onclick="executeLlmsTxt()"
+            class="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 bg-slate-800 hover:bg-slate-750 text-cyan-300 font-mono font-semibold rounded-xl border border-slate-700 transition-all duration-150 cursor-pointer disabled:opacity-50 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          >
+            <span>llms.txt</span>
+          </button>
         </form>
 
         <!-- Extraction Options & Sample Presets -->
@@ -639,6 +647,48 @@
       } finally {
         mapBtn.disabled = false;
         mapBtn.textContent = 'Map Site';
+      }
+    }
+
+    async function executeLlmsTxt() {
+      const url = document.getElementById('targetUrlInput').value.trim();
+      if (!url) return showToast('Please enter a valid website URL.', 'error');
+
+      const llmsBtn = document.getElementById('llmsBtn');
+      const outputRaw = document.getElementById('outputRaw');
+      const outputRendered = document.getElementById('outputRendered');
+      llmsBtn.disabled = true;
+      llmsBtn.textContent = 'Generating...';
+      const startTime = performance.now();
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (activeApiKey) headers['X-API-Key'] = activeApiKey;
+
+        const res = await fetch('/v1/llms-txt', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ url, limit: 10 })
+        });
+        const elapsed = Math.round(performance.now() - startTime);
+        const data = await res.json();
+        document.getElementById('metricTime').textContent = `${elapsed} ms`;
+        if (!res.ok) throw new Error(data.error || 'llms.txt generation failed.');
+
+        currentRawMarkdown = data.llmsTxt || '';
+        outputRaw.textContent = currentRawMarkdown;
+        outputRendered.innerHTML = marked.parse(currentRawMarkdown);
+        document.getElementById('metricStatus').innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true"></span> 200 OK`;
+        document.getElementById('metricWords').textContent = `${data.pageCount} pages`;
+        document.getElementById('metricTokens').textContent = `${Math.ceil(currentRawMarkdown.length / 4)} tokens`;
+        document.getElementById('metricMode').textContent = 'LLMS.TXT';
+        switchTab('raw');
+        showToast(`Generated llms.txt from ${data.pageCount} page(s)`);
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        llmsBtn.disabled = false;
+        llmsBtn.textContent = 'llms.txt';
       }
     }
 

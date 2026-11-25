@@ -4,7 +4,7 @@ import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { scrapeUrlToMarkdown, mapSiteUrls, batchScrapeUrls, type ScrapeFormat } from "./engine.js";
+import { scrapeUrlToMarkdown, mapSiteUrls, batchScrapeUrls, generateLlmsTxt, type ScrapeFormat } from "./engine.js";
 import {
   apiKeyPlugin,
   apiKeyAuthMiddleware,
@@ -115,11 +115,15 @@ interface ScrapeBody {
   onlyMainContent?: boolean;
   renderJs?: boolean;
   maxAge?: number;
+  includeSelector?: string;
+  excludeSelectors?: string[];
+  chunkSize?: number;
 }
 
 // Main Scrape Endpoint - Protected with API Key Auth & Usage Metering
 const handleScrape = async (request: any, reply: any) => {
-  const { url, formats, onlyMainContent, renderJs, maxAge } = request.body || {};
+  const { url, formats, onlyMainContent, renderJs, maxAge, includeSelector, excludeSelectors, chunkSize } =
+    request.body || {};
 
   if (!url) {
     return reply.status(400).send({
@@ -144,6 +148,9 @@ const handleScrape = async (request: any, reply: any) => {
     onlyMainContent,
     renderJs,
     maxAge,
+    includeSelector,
+    excludeSelectors,
+    chunkSize,
   });
 
   if (!result.success) {
@@ -217,6 +224,20 @@ const handleBatchScrape = async (request: any, reply: any) => {
 
 server.post("/v1/batch/scrape", { preHandler: [apiKeyAuthMiddleware] }, handleBatchScrape);
 server.post("/api/batch/scrape", { preHandler: [apiKeyAuthMiddleware] }, handleBatchScrape);
+
+// Auto-llms.txt Generator: POST /v1/llms-txt & /api/llms-txt
+const handleLlmsTxt = async (request: any, reply: any) => {
+  const { url, limit } = request.body || {};
+  if (!url) {
+    return reply.status(400).send({ success: false, error: "Missing required field: 'url'." });
+  }
+  const result = await generateLlmsTxt(url, limit);
+  if (!result.success) return reply.status(422).send(result);
+  return reply.send(result);
+};
+
+server.post("/v1/llms-txt", { preHandler: [apiKeyAuthMiddleware] }, handleLlmsTxt);
+server.post("/api/llms-txt", { preHandler: [apiKeyAuthMiddleware] }, handleLlmsTxt);
 
 // Start the server if directly executed
 const PORT = Number(process.env.PORT) || 3001;

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { JSDOM } from "jsdom";
 import { Readability } from "@mozilla/readability";
 import TurndownService from "turndown";
+import { gfm } from "turndown-plugin-gfm";
 import { extractText } from "unpdf";
 import { chromium } from "playwright-core";
 import { validateTargetUrl } from "./security.js";
@@ -10,11 +11,20 @@ import { ScrapeCacheRepository } from "./db.js";
 
 export type ScrapeFormat = "markdown" | "html" | "links";
 
+export interface MarkdownChunk {
+  heading: string;
+  content: string;
+  estimatedTokens: number;
+}
+
 export interface ScrapeOptions {
   formats?: ScrapeFormat[];
   onlyMainContent?: boolean;
   renderJs?: boolean;
   maxAge?: number; // Cache TTL in seconds (default 300; 0 bypasses cache)
+  includeSelector?: string;
+  excludeSelectors?: string[];
+  chunkSize?: number; // Optional max chars per heading-aware chunk
 }
 
 export interface ScrapeResult {
@@ -26,6 +36,7 @@ export interface ScrapeResult {
   markdown: string;
   html?: string;
   links?: string[];
+  chunks?: MarkdownChunk[];
   contentType?: "html" | "pdf";
   cached?: boolean;
   renderedWithJs?: boolean;
@@ -37,6 +48,12 @@ export interface ScrapeResult {
 }
 
 const MAX_PAYLOAD_BYTES = 10 * 1024 * 1024; // 10 MB limit
+const DEFAULT_NOISE_SELECTORS = [
+  '[class*="cookie-banner"]',
+  '[id*="cookie-banner"]',
+  '[id*="onetrust"]',
+  '[aria-label*="cookie" i]',
+];
 
 const turndown = new TurndownService({
   headingStyle: "atx",
@@ -44,7 +61,21 @@ const turndown = new TurndownService({
   bulletListMarker: "-",
   hr: "---",
 });
+turndown.use(gfm);
 turndown.remove(["script", "style", "noscript", "iframe", "svg"] as any);
+
+// Preserve syntax-highlighting language hints on <pre><code> blocks even when inner spans exist
+turndown.addRule("fencedCodeWithLang", {
+  filter: (node: any) => node.nodeName === "PRE" && node.querySelector("code"),
+  replacement: (_content: string, node: any) => {
+    const codeEl = node.querySelector("code");
+    const classStr = `${codeEl?.className || ""} ${node.className || ""}`;
+    const langMatch = classStr.match(/(?:language-|lang-)([a-z0-9_+-]+)/i);
+    const lang = langMatch ? langMatch[1].toLowerCase() : "";
+    const codeText = (codeEl?.textContent || node.textContent || "").replace(/\n$/, "");
+    return `\n\n\`\`\`${lang}\n${codeText}\n\`\`\`\n\n`;
+  },
+});
 
 function findBrowserExecutable(): string | undefined {
   const candidates = [
@@ -113,8 +144,138 @@ function extractCleanLinks(doc: Document, baseUrl: string): string[] {
 }
 
 /**
- * Scrapes a web page or PDF, strips boilerplate, and returns clean Markdown, HTML, and/or links.
- * Protected with SSRF defense, 10 MB payload bounds, SQLite caching, and optional JS rendering.
+ * Splits Markdown cleanly along #, ##, ### heading boundaries for RAG vector indexing.
+ */
+export function chunkMarkdownByHeading(markdown: string, maxChunkSize = 1000): MarkdownChunk[] {
+  const limit = Math.max(200, maxChunkSize);
+  const lines = markdown.split(/\r?\n/);
+  const sections: { heading: string; text: string }[] = [];
+  let currentHeading = "Introduction";
+  let buffer: string[] = [];
+
+  for (const line of lines) {
+    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      const text = buffer.join("\n").trim();
+      if (text) sections.push({ heading: currentHeading, text });
+      currentHeading = headingMatch[2].trim();
+      buffer = [line];
+    } else {
+      buffer.push(line);
+    }
+  }
+  const tail = buffer.join("\n").trim();
+  if (tail) sections.push({ heading: currentHeading, text: tail });
+
+  const chunks: MarkdownChunk[] = [];
+  for (const sec of sections) {
+    if (sec.text.length <= limit) {
+      chunks.push({
+        heading: sec.heading,
+        content: sec.text,
+        estimatedTokens: Math.ceil(sec.text.length / 4),
+      });
+      continue;
+    }
+    // Split oversized section on paragraph boundaries
+    const paragraphs = sec.text.split(/\n\n+/);
+    let current = "";
+    for (const para of paragraphs) {
+      if (current && current.length + para.length + 2 > limit) {
+        chunks.push({
+          heading: sec.heading,
+          content: current.trim(),
+          estimatedTokens: Math.ceil(current.trim().length / 4),
+        });
+        current = para;
+      } else {
+        current = current ? `${current}\n\n${para}` : para;
+      }
+    }
+    if (current.trim()) {
+      chunks.push({
+        heading: sec.heading,
+        content: current.trim(),
+        estimatedTokens: Math.ceil(current.trim().length / 4),
+      });
+    }
+  }
+  return chunks;
+}
+
+/**
+ * Converts raw HTML into clean GFM Markdown with selector filtering and Readability.
+ */
+export function parseHtmlToMarkdown(
+  html: string,
+  baseUrl: string,
+  options: Pick<ScrapeOptions, "formats" | "onlyMainContent" | "includeSelector" | "excludeSelectors" | "chunkSize"> = {}
+): {
+  title: string;
+  byline?: string;
+  excerpt?: string;
+  contentHtml: string;
+  markdown: string;
+  links?: string[];
+  chunks?: MarkdownChunk[];
+} {
+  const formats = options.formats?.length ? options.formats : ["markdown"];
+  const onlyMainContent = options.onlyMainContent !== false;
+  const dom = new JSDOM(html, { url: baseUrl });
+  const doc = dom.window.document;
+
+  // Strip cookie banners + caller-provided excludeSelectors
+  const toRemove = [...DEFAULT_NOISE_SELECTORS, ...(options.excludeSelectors || [])];
+  for (const sel of toRemove) {
+    try {
+      doc.querySelectorAll(sel).forEach((el) => el.remove());
+    } catch {
+      // Ignore invalid CSS selector syntax from caller
+    }
+  }
+
+  let links: string[] | undefined;
+  let contentHtml = doc.body?.innerHTML || html;
+  let title = doc.title || "Untitled";
+  let byline: string | undefined;
+  let excerpt: string | undefined;
+
+  if (options.includeSelector) {
+    try {
+      const matched = Array.from(doc.querySelectorAll(options.includeSelector));
+      if (matched.length > 0) {
+        contentHtml = matched.map((el) => el.outerHTML).join("\n");
+        if (formats.includes("links")) {
+          const subDom = new JSDOM(contentHtml, { url: baseUrl });
+          links = extractCleanLinks(subDom.window.document, baseUrl);
+        }
+      }
+    } catch {
+      // Ignore invalid includeSelector
+    }
+  } else if (onlyMainContent) {
+    const reader = new Readability(doc, { charThreshold: 20 });
+    const article = reader.parse();
+    if (article?.content) {
+      contentHtml = article.content;
+      title = article.title || title;
+      byline = article.byline?.trim() || undefined;
+      excerpt = article.excerpt?.trim() || undefined;
+    }
+  }
+
+  if (formats.includes("links") && !links) {
+    links = extractCleanLinks(doc, baseUrl);
+  }
+
+  const markdown = formats.includes("markdown") ? turndown.turndown(contentHtml).trim() : "";
+  const chunks = options.chunkSize && markdown ? chunkMarkdownByHeading(markdown, options.chunkSize) : undefined;
+
+  return { title: title.trim(), byline, excerpt, contentHtml, markdown, links, chunks };
+}
+
+/**
+ * Scrapes a web page or PDF, strips boilerplate, and returns clean Markdown, HTML, links, and/or RAG chunks.
  */
 export async function scrapeUrlToMarkdown(
   targetUrl: string,
@@ -127,14 +288,22 @@ export async function scrapeUrlToMarkdown(
   const maxAge = typeof options.maxAge === "number" ? options.maxAge : 300;
 
   try {
-    // 1. Strict SSRF validation and DNS check
     const safeUrl = await validateTargetUrl(targetUrl);
     const normalizedUrl = safeUrl.toString();
 
-    // 2. Check SQLite response cache
     const cacheKey = crypto
       .createHash("sha256")
-      .update(JSON.stringify({ url: normalizedUrl, formats: [...formats].sort(), onlyMainContent, renderJs }))
+      .update(
+        JSON.stringify({
+          url: normalizedUrl,
+          formats: [...formats].sort(),
+          onlyMainContent,
+          renderJs,
+          includeSelector: options.includeSelector || null,
+          excludeSelectors: options.excludeSelectors || null,
+          chunkSize: options.chunkSize || null,
+        })
+      )
       .digest("hex");
 
     if (maxAge > 0) {
@@ -144,7 +313,6 @@ export async function scrapeUrlToMarkdown(
       }
     }
 
-    // 3. Branch: Headless Browser JS rendering OR Fast HTTP Fetch
     let html = "";
     let pdfBuffer: Uint8Array | null = null;
 
@@ -187,12 +355,13 @@ export async function scrapeUrlToMarkdown(
       }
     }
 
-    // 4A. Handle PDF Extraction
     if (pdfBuffer) {
       const { text, totalPages } = await extractText(pdfBuffer, { mergePages: true });
       const cleanText = (text || "").trim();
       const titleFromUrl = decodeURIComponent(safeUrl.pathname.split("/").pop() || "PDF Document");
       const words = cleanText ? cleanText.split(/\s+/).filter(Boolean).length : 0;
+      const chunks =
+        options.chunkSize && cleanText ? chunkMarkdownByHeading(cleanText, options.chunkSize) : undefined;
 
       const result: ScrapeResult = {
         success: true,
@@ -200,6 +369,7 @@ export async function scrapeUrlToMarkdown(
         title: titleFromUrl,
         excerpt: `PDF Document (${totalPages} page${totalPages === 1 ? "" : "s"})`,
         markdown: formats.includes("markdown") ? cleanText : "",
+        ...(chunks ? { chunks } : {}),
         contentType: "pdf",
         cached: false,
         renderedWithJs: false,
@@ -212,45 +382,25 @@ export async function scrapeUrlToMarkdown(
       return result;
     }
 
-    // 4B. Handle HTML Extraction
-    const dom = new JSDOM(html, { url: normalizedUrl });
-    const doc = dom.window.document;
-    const links = formats.includes("links") ? extractCleanLinks(doc, normalizedUrl) : undefined;
-
-    let contentHtml = doc.body?.innerHTML || html;
-    let title = doc.title || "Untitled";
-    let byline: string | undefined;
-    let excerpt: string | undefined;
-
-    if (onlyMainContent) {
-      const reader = new Readability(doc, { charThreshold: 20 });
-      const article = reader.parse();
-      if (article?.content) {
-        contentHtml = article.content;
-        title = article.title || title;
-        byline = article.byline?.trim() || undefined;
-        excerpt = article.excerpt?.trim() || undefined;
-      }
-    }
-
-    const markdown = formats.includes("markdown") ? turndown.turndown(contentHtml).trim() : "";
-    const words = markdown ? markdown.split(/\s+/).filter(Boolean).length : 0;
+    const parsed = parseHtmlToMarkdown(html, normalizedUrl, options);
+    const words = parsed.markdown ? parsed.markdown.split(/\s+/).filter(Boolean).length : 0;
 
     const result: ScrapeResult = {
       success: true,
       url: targetUrl,
-      title: title.trim(),
-      byline,
-      excerpt,
-      markdown,
-      ...(formats.includes("html") ? { html: contentHtml } : {}),
-      ...(links ? { links } : {}),
+      title: parsed.title,
+      byline: parsed.byline,
+      excerpt: parsed.excerpt,
+      markdown: parsed.markdown,
+      ...(formats.includes("html") ? { html: parsed.contentHtml } : {}),
+      ...(parsed.links ? { links: parsed.links } : {}),
+      ...(parsed.chunks ? { chunks: parsed.chunks } : {}),
       contentType: "html",
       cached: false,
       renderedWithJs: renderJs,
-      textLength: markdown.length,
+      textLength: parsed.markdown.length,
       wordCount: words,
-      estimatedTokens: Math.ceil(markdown.length / 4),
+      estimatedTokens: Math.ceil(parsed.markdown.length / 4),
       extractedAt,
     };
 
@@ -291,7 +441,6 @@ export async function mapSiteUrls(targetUrl: string, limit = 100): Promise<MapRe
     const originHost = safeUrl.hostname;
     const discovered = new Set<string>([safeUrl.toString()]);
 
-    // Best-effort sitemap.xml fetch
     try {
       const sitemapUrl = `${safeUrl.origin}/sitemap.xml`;
       await validateTargetUrl(sitemapUrl);
@@ -307,16 +456,11 @@ export async function mapSiteUrls(targetUrl: string, limit = 100): Promise<MapRe
           try {
             const u = new URL(m[1]);
             if (u.hostname === originHost) discovered.add(u.toString());
-          } catch {
-            // ignore malformed sitemap URLs
-          }
+          } catch {}
         }
       }
-    } catch {
-      // Sitemap optional; fall back to page links
-    }
+    } catch {}
 
-    // Merge links extracted from the target page
     const page = await scrapeUrlToMarkdown(safeUrl.toString(), {
       formats: ["links"],
       onlyMainContent: false,
@@ -326,9 +470,7 @@ export async function mapSiteUrls(targetUrl: string, limit = 100): Promise<MapRe
         if (discovered.size >= maxLinks) break;
         try {
           if (new URL(link).hostname === originHost) discovered.add(link);
-        } catch {
-          // ignore
-        }
+        } catch {}
       }
     }
 
@@ -379,5 +521,59 @@ export async function batchScrapeUrls(
     succeeded,
     failed: results.length - succeeded,
     results,
+  };
+}
+
+export interface LlmsTxtResult {
+  success: boolean;
+  url: string;
+  pageCount: number;
+  llmsTxt: string;
+  llmsFullTxt: string;
+  error?: string;
+}
+
+/**
+ * Generates standard llms.txt index and llms-full.txt combined Markdown for a site (capped at 25 pages).
+ */
+export async function generateLlmsTxt(targetUrl: string, limit = 15): Promise<LlmsTxtResult> {
+  const maxPages = Math.min(Math.max(1, limit), MAX_BATCH_URLS);
+  const mapped = await mapSiteUrls(targetUrl, maxPages);
+  if (!mapped.success) {
+    return { success: false, url: targetUrl, pageCount: 0, llmsTxt: "", llmsFullTxt: "", error: mapped.error };
+  }
+
+  const batch = await batchScrapeUrls(mapped.links.slice(0, maxPages), {
+    formats: ["markdown"],
+    onlyMainContent: true,
+    maxAge: 300,
+  });
+
+  const validPages = batch.results.filter((r) => r.success && r.markdown);
+  const siteTitle = validPages[0]?.title || new URL(targetUrl).hostname;
+  const siteSummary = validPages[0]?.excerpt || `Documentation & content indexed from ${targetUrl}`;
+
+  const indexLines = [
+    `# ${siteTitle}`,
+    "",
+    `> ${siteSummary}`,
+    "",
+    "## Pages",
+    ...validPages.map((p) => {
+      const desc = (p.excerpt || p.markdown.slice(0, 120)).replace(/\s+/g, " ").trim();
+      return `- [${p.title}](${p.url}): ${desc}`;
+    }),
+  ];
+
+  const fullSections = validPages.map(
+    (p) => `# ${p.title}\nSource: ${p.url}\n\n${p.markdown}`
+  );
+
+  return {
+    success: true,
+    url: targetUrl,
+    pageCount: validPages.length,
+    llmsTxt: indexLines.join("\n"),
+    llmsFullTxt: fullSections.join("\n\n---\n\n"),
   };
 }
