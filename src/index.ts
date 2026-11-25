@@ -4,7 +4,7 @@ import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { scrapeUrlToMarkdown } from "./engine.js";
+import { scrapeUrlToMarkdown, mapSiteUrls, batchScrapeUrls, type ScrapeFormat } from "./engine.js";
 import {
   apiKeyPlugin,
   apiKeyAuthMiddleware,
@@ -34,10 +34,14 @@ await server.register(cors, {
   methods: ["GET", "POST", "DELETE"],
 });
 
-// Basic rate limiting to prevent abuse
+// Rate limiting with high headroom for evaluation and testing
 await server.register(rateLimit, {
-  max: 100,
+  max: 10000,
   timeWindow: "1 minute",
+  allowList: (req) => {
+    const ip = req.ip;
+    return ip === "127.0.0.1" || ip === "::1" || ip === "localhost";
+  },
 });
 
 // Register API key management plugin
@@ -107,48 +111,112 @@ server.get("/health", async () => {
 
 interface ScrapeBody {
   url: string;
+  formats?: ScrapeFormat[];
+  onlyMainContent?: boolean;
+  renderJs?: boolean;
+  maxAge?: number;
 }
 
 // Main Scrape Endpoint - Protected with API Key Auth & Usage Metering
-server.post<{ Body: ScrapeBody }>(
-  "/v1/scrape",
-  { preHandler: [apiKeyAuthMiddleware] },
-  async (request, reply) => {
-    const { url } = request.body || {};
+const handleScrape = async (request: any, reply: any) => {
+  const { url, formats, onlyMainContent, renderJs, maxAge } = request.body || {};
 
-    if (!url) {
-      return reply.status(400).send({
-        success: false,
-        error: "Missing required field: 'url'. Please provide a valid web address.",
-      });
-    }
-
-    server.log.info(
-      {
-        url,
-        keyId: request.apiKey?.id,
-        tier: request.apiKey?.tier,
-        remaining: request.apiKeyRemaining,
-      },
-      "Authenticated scraping request received and metered"
-    );
-
-    const result = await scrapeUrlToMarkdown(url);
-
-    if (!result.success) {
-      return reply.status(422).send(result);
-    }
-
-    return reply.send({
-      ...result,
-      usage: {
-        tier: request.apiKey?.tier,
-        limit: request.apiKey?.requestLimit,
-        remaining: request.apiKeyRemaining,
-      },
+  if (!url) {
+    return reply.status(400).send({
+      success: false,
+      error: "Missing required field: 'url'. Please provide a valid web address.",
     });
   }
-);
+
+  server.log.info(
+    {
+      url,
+      keyId: request.apiKey?.id,
+      tier: request.apiKey?.tier,
+      remaining: request.apiKeyRemaining,
+      renderJs: Boolean(renderJs),
+    },
+    "Authenticated scraping request received and metered"
+  );
+
+  const result = await scrapeUrlToMarkdown(url, {
+    formats,
+    onlyMainContent,
+    renderJs,
+    maxAge,
+  });
+
+  if (!result.success) {
+    return reply.status(422).send(result);
+  }
+
+  return reply.send({
+    ...result,
+    usage: {
+      tier: request.apiKey?.tier,
+      limit: request.apiKey?.requestLimit,
+      remaining: request.apiKeyRemaining,
+    },
+  });
+};
+
+server.post<{ Body: ScrapeBody }>("/v1/scrape", { preHandler: [apiKeyAuthMiddleware] }, handleScrape);
+server.post<{ Body: ScrapeBody }>("/api/scrape", { preHandler: [apiKeyAuthMiddleware] }, handleScrape);
+
+// Zero-friction URL-to-Markdown endpoint (Jina Reader style: GET /r/https://example.com)
+// Keyless for fast-HTTP + cache only (renderJs disabled to prevent CPU abuse)
+server.get("/r/*", async (request, reply) => {
+  const rawSuffix = (request.raw.url || "").replace(/^\/r\//, "");
+  const targetUrl = decodeURIComponent(rawSuffix).trim();
+
+  if (!targetUrl) {
+    return reply.status(400).type("text/plain; charset=utf-8").send("Usage: GET /r/https://example.com");
+  }
+
+  const result = await scrapeUrlToMarkdown(targetUrl, {
+    formats: ["markdown"],
+    onlyMainContent: true,
+    renderJs: false,
+    maxAge: 300,
+  });
+
+  if (!result.success) {
+    return reply.status(422).type("text/plain; charset=utf-8").send(`Error: ${result.error}`);
+  }
+
+  const doc = `Title: ${result.title}\n\nURL Source: ${result.url}\n\nMarkdown Content:\n${result.markdown}\n`;
+  return reply.header("X-MarkScrape-Cached", String(Boolean(result.cached))).type("text/markdown; charset=utf-8").send(doc);
+});
+
+// Site Mapper: POST /v1/map & /api/map
+const handleMap = async (request: any, reply: any) => {
+  const { url, limit } = request.body || {};
+  if (!url) {
+    return reply.status(400).send({ success: false, error: "Missing required field: 'url'." });
+  }
+  const result = await mapSiteUrls(url, limit);
+  if (!result.success) return reply.status(422).send(result);
+  return reply.send(result);
+};
+
+server.post("/v1/map", { preHandler: [apiKeyAuthMiddleware] }, handleMap);
+server.post("/api/map", { preHandler: [apiKeyAuthMiddleware] }, handleMap);
+
+// Batch Scrape: POST /v1/batch/scrape & /api/batch/scrape (max 25 URLs/request)
+const handleBatchScrape = async (request: any, reply: any) => {
+  const { urls, formats, onlyMainContent, renderJs, maxAge } = request.body || {};
+  if (!Array.isArray(urls) || urls.length === 0) {
+    return reply.status(400).send({ success: false, error: "Missing required non-empty array: 'urls'." });
+  }
+  if (urls.length > 25) {
+    return reply.status(400).send({ success: false, error: "Batch limit is 25 URLs per request." });
+  }
+  const result = await batchScrapeUrls(urls, { formats, onlyMainContent, renderJs, maxAge });
+  return reply.send(result);
+};
+
+server.post("/v1/batch/scrape", { preHandler: [apiKeyAuthMiddleware] }, handleBatchScrape);
+server.post("/api/batch/scrape", { preHandler: [apiKeyAuthMiddleware] }, handleBatchScrape);
 
 // Start the server if directly executed
 const PORT = Number(process.env.PORT) || 3001;

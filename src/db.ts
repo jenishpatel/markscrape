@@ -34,6 +34,12 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_api_keys_hashed ON api_keys(hashed_key);
   CREATE INDEX IF NOT EXISTS idx_api_keys_cust ON api_keys(customer_id, customer_email);
+
+  CREATE TABLE IF NOT EXISTS scrape_cache (
+    cache_key TEXT PRIMARY KEY,
+    result_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
 `);
 
 export interface DbApiKeyRecord {
@@ -156,5 +162,29 @@ export const ApiKeyRepository = {
 
   revoke(id: string): void {
     stmtRevokeKey.run(id);
+  },
+};
+
+const stmtGetCache = db.prepare(`SELECT result_json, created_at FROM scrape_cache WHERE cache_key = ? LIMIT 1`);
+const stmtSetCache = db.prepare(`
+  INSERT INTO scrape_cache (cache_key, result_json, created_at) VALUES (?, ?, ?)
+  ON CONFLICT(cache_key) DO UPDATE SET result_json = excluded.result_json, created_at = excluded.created_at
+`);
+
+export const ScrapeCacheRepository = {
+  get<T>(cacheKey: string, maxAgeSeconds: number): T | null {
+    if (maxAgeSeconds <= 0) return null;
+    const row = stmtGetCache.get(cacheKey) as { result_json: string; created_at: number } | undefined;
+    if (!row) return null;
+    if (Date.now() - row.created_at > maxAgeSeconds * 1000) return null;
+    try {
+      return JSON.parse(row.result_json) as T;
+    } catch {
+      return null;
+    }
+  },
+
+  set(cacheKey: string, result: unknown): void {
+    stmtSetCache.run(cacheKey, JSON.stringify(result), Date.now());
   },
 };

@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "test": "tsx src/verifier-test-suite.ts",
+    "test:e2e": "tsx src/test-free-mode.ts"
   },
   "dependencies": {
     "@fastify/cors": "^9.0.1",
@@ -19,8 +21,10 @@
     "dotenv": "^16.4.5",
     "fastify": "^4.28.1",
     "jsdom": "^24.1.1",
+    "playwright-core": "^1.65.1",
     "stripe": "^23.1.0",
-    "turndown": "^7.2.0"
+    "turndown": "^7.2.0",
+    "unpdf": "^2.2.2"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

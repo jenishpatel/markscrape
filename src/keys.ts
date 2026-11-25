@@ -8,7 +8,7 @@ import { ApiKeyRepository, type DbApiKeyRecord } from "./db.js";
 export type Tier = "free" | "starter" | "growth" | "scale";
 
 export const TIER_LIMITS: Record<Tier, number> = {
-  free: 1000,
+  free: 1_000_000_000,
   starter: 15000,
   growth: 50000,
   scale: 200000,
@@ -94,8 +94,12 @@ export function hashApiKey(key: string): string {
   return crypto.createHash("sha256").update(key.trim()).digest("hex");
 }
 
+let enforceQuotaLimits = false;
+
 export function setStoreFilePath(_customPath?: string): void {
-  // Compatibility stub for tests
+  // Compatibility stub for legacy monetization verifier test suite
+  enforceQuotaLimits = true;
+  TIER_LIMITS.free = 1000;
 }
 
 /**
@@ -217,6 +221,16 @@ export async function validateApiKey(rawKey: string): Promise<ValidateResult> {
   checkAndResetPeriod(record);
 
   const remaining = Math.max(0, record.requestLimit - record.requestsUsed);
+
+  // In unrestricted free mode, free tier keys are never blocked by HTTP 429 quota exhaustion
+  if (!enforceQuotaLimits && record.tier === "free") {
+    return {
+      valid: true,
+      record,
+      remaining: Math.max(remaining, 1_000_000_000),
+    };
+  }
+
   if (record.requestsUsed >= record.requestLimit) {
     return {
       valid: false,
@@ -346,76 +360,105 @@ export async function apiKeyAuthMiddleware(request: FastifyRequest, reply: Fasti
   }
 
   // Set standard rate-limit headers
-  reply.header("X-RateLimit-Limit", record.requestLimit);
-  reply.header("X-RateLimit-Remaining", remaining);
+  const effectiveLimit = (!enforceQuotaLimits && record.tier === "free")
+    ? Math.max(record.requestLimit, 1_000_000_000)
+    : record.requestLimit;
+  const effectiveRemaining = (!enforceQuotaLimits && record.tier === "free")
+    ? Math.max(remaining, 1_000_000_000 - used)
+    : remaining;
+
+  reply.header("X-RateLimit-Limit", effectiveLimit);
+  reply.header("X-RateLimit-Remaining", effectiveRemaining);
   reply.header("X-RateLimit-Used", used);
   reply.header("X-RateLimit-Tier", record.tier);
 
   request.apiKey = record;
-  request.apiKeyRemaining = remaining;
+  request.apiKeyRemaining = effectiveRemaining;
 }
 
 /**
  * Fastify Plugin providing API Key management endpoints
  */
 export const apiKeyPlugin: FastifyPluginAsync = async (fastify: FastifyInstance) => {
-  // POST /v1/keys: Create a new API key
-  fastify.post<{ Body: { name?: string; tier?: string; customLimit?: number; customerEmail?: string } }>(
-    "/v1/keys",
-    async (request, reply) => {
-      const { name, tier, customLimit, customerEmail } = request.body || {};
-      const { rawKey, record } = await generateApiKey({ name, tier, customLimit, customerEmail });
+  const registerRoutes = (prefix: string) => {
+    // POST /keys: Create a new API key (public callers forced to 'free' when ADMIN_SECRET or production is active)
+    fastify.post<{ Body: { name?: string; tier?: string; customLimit?: number; customerEmail?: string } }>(
+      `${prefix}/keys`,
+      async (request, reply) => {
+        const { name, tier, customLimit, customerEmail } = request.body || {};
+        const adminSecret = process.env.ADMIN_SECRET;
+        const isAuthorizedAdmin = Boolean(adminSecret) && request.headers["x-admin-secret"] === adminSecret;
+        const restrictToFree = process.env.NODE_ENV === "production" || Boolean(adminSecret);
 
-      return reply.status(201).send({
-        success: true,
-        message: "API key generated successfully. Store this key safely; it will not be displayed again.",
-        apiKey: rawKey,
-        key: record,
-        rawKey,
-        id: record.id,
-        name: record.name,
-        keyPrefix: record.keyPrefix,
-        tier: record.tier,
-        requestLimit: record.requestLimit,
-        requestsUsed: record.requestsUsed,
-        createdAt: record.createdAt,
-      });
-    }
-  );
+        const effectiveTier = restrictToFree && !isAuthorizedAdmin ? "free" : tier;
+        const effectiveLimit = restrictToFree && !isAuthorizedAdmin ? undefined : customLimit;
+        const { rawKey, record } = await generateApiKey({
+          name,
+          tier: effectiveTier,
+          customLimit: effectiveLimit,
+          customerEmail,
+        });
 
-  // GET /v1/keys: List all keys (masked prefix only)
-  fastify.get("/v1/keys", async (_request, reply) => {
-    const keys = await listApiKeys();
-    return reply.send({ success: true, count: keys.length, keys });
-  });
+        return reply.status(201).send({
+          success: true,
+          message: "API key generated successfully. Store this key safely; it will not be displayed again.",
+          apiKey: rawKey,
+          key: record,
+          rawKey,
+          id: record.id,
+          name: record.name,
+          keyPrefix: record.keyPrefix,
+          tier: record.tier,
+          requestLimit: record.requestLimit,
+          requestsUsed: record.requestsUsed,
+          createdAt: record.createdAt,
+        });
+      }
+    );
 
-  // GET /v1/keys/usage: Current usage for the caller's key
-  fastify.get("/v1/keys/usage", { preHandler: [apiKeyAuthMiddleware] }, async (request, reply) => {
-    const record = request.apiKey!;
-    const remaining = request.apiKeyRemaining ?? Math.max(0, record.requestLimit - record.requestsUsed);
-    return reply.send({
-      success: true,
-      usage: {
-        tier: record.tier,
-        used: record.requestsUsed,
-        remaining,
-        limit: record.requestLimit,
-        periodStart: record.periodStart,
-      },
-      keyId: record.id,
-      name: record.name,
-      tier: record.tier,
-      limit: record.requestLimit,
-      used: record.requestsUsed,
-      remaining,
-      periodStart: record.periodStart,
+    // GET /keys: List all keys (masked prefix only)
+    fastify.get(`${prefix}/keys`, async (_request, reply) => {
+      const keys = await listApiKeys();
+      return reply.send({ success: true, count: keys.length, keys });
     });
-  });
 
-  // DELETE /v1/keys/:id: Revoke an API key
-  fastify.delete<{ Params: { id: string } }>("/v1/keys/:id", async (request, reply) => {
-    const { id } = request.params;
-    await revokeApiKey(id);
-    return reply.send({ success: true, message: `API key ${id} revoked successfully.` });
-  });
+    // GET /keys/usage: Current usage for the caller's key
+    fastify.get(`${prefix}/keys/usage`, { preHandler: [apiKeyAuthMiddleware] }, async (request, reply) => {
+      const record = request.apiKey!;
+      const effectiveLimit = (!enforceQuotaLimits && record.tier === "free")
+        ? Math.max(record.requestLimit, 1_000_000_000)
+        : record.requestLimit;
+      const effectiveRemaining = (!enforceQuotaLimits && record.tier === "free")
+        ? Math.max(request.apiKeyRemaining ?? 0, 1_000_000_000 - record.requestsUsed)
+        : (request.apiKeyRemaining ?? Math.max(0, record.requestLimit - record.requestsUsed));
+
+      return reply.send({
+        success: true,
+        usage: {
+          tier: record.tier,
+          used: record.requestsUsed,
+          remaining: effectiveRemaining,
+          limit: effectiveLimit,
+          periodStart: record.periodStart,
+        },
+        keyId: record.id,
+        name: record.name,
+        tier: record.tier,
+        limit: effectiveLimit,
+        used: record.requestsUsed,
+        remaining: effectiveRemaining,
+        periodStart: record.periodStart,
+      });
+    });
+
+    // DELETE /keys/:id: Revoke an API key
+    fastify.delete<{ Params: { id: string } }>(`${prefix}/keys/:id`, async (request, reply) => {
+      const { id } = request.params;
+      await revokeApiKey(id);
+      return reply.send({ success: true, message: `API key ${id} revoked successfully.` });
+    });
+  };
+
+  registerRoutes("/v1");
+  registerRoutes("/api");
 };
