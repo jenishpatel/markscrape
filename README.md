@@ -1,5 +1,8 @@
 # ⚡ MarkScrape
 
+[![CI](https://github.com/jenishpatel/markscrape/actions/workflows/ci.yml/badge.svg)](https://github.com/jenishpatel/markscrape/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
+
 Fast, self-hostable **Web-to-Markdown, PDF, Crawl & `llms.txt` API** for AI agents and RAG pipelines.
 
 Built with TypeScript, Fastify, Mozilla Readability, `turndown-plugin-gfm`, SQLite WAL caching, and an SSRF security firewall—with **zero credit multipliers**.
