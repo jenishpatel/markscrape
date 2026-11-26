@@ -34,6 +34,10 @@ Open **[http://localhost:3001](http://localhost:3001)** for the interactive Play
 
 ### Docker (1-Command Run)
 ```bash
+# Pull prebuilt image from GitHub Container Registry
+docker run -p 3001:3001 -e ADMIN_SECRET=your_secret ghcr.io/jenishpatel/markscrape:latest
+
+# Or build locally
 docker build -t markscrape .
 docker run -p 3001:3001 -e ADMIN_SECRET=your_secret markscrape
 ```
