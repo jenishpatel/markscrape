@@ -1,10 +1,10 @@
 # Multi-stage lightweight production Dockerfile
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 
 # Install pnpm (pinned version for reproducible builds)
-RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+RUN corepack enable && corepack prepare pnpm@10.30.3 --activate
 
 # Install dependencies
 COPY package.json pnpm-lock.yaml tsconfig.json ./
@@ -16,14 +16,14 @@ COPY public ./public
 RUN pnpm run build
 
 # Runtime Stage
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3001
 ENV HOST=0.0.0.0
 
-RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+RUN corepack enable && corepack prepare pnpm@10.30.3 --activate
 
 # Copy production dependencies only
 COPY package.json pnpm-lock.yaml ./
