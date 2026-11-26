@@ -5,7 +5,7 @@ Thank you for your interest! MarkScrape is 100% free and open-source, and we wel
 ## Quick Start
 
 ```bash
-git clone https://github.com/your-org/markscrape.git
+git clone https://github.com/jenishpatel/markscrape.git
 cd markscrape
 pnpm install
 pnpm run dev        # start dev server on http://localhost:3001
@@ -47,7 +47,7 @@ public/
 
 ## Reporting Bugs
 
-Use [GitHub Issues](https://github.com/your-org/markscrape/issues). Include:
+Use [GitHub Issues](https://github.com/jenishpatel/markscrape/issues). Include:
 - Node.js and pnpm versions
 - Steps to reproduce
 - Expected vs. actual behaviour

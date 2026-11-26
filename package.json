@@ -4,14 +4,14 @@
   "type": "module",
   "description": "High-speed Web-to-Markdown Scraper API for AI and LLMs — 100% free and self-hostable",
   "license": "MIT",
-  "author": "MarkScrape Contributors",
-  "homepage": "https://github.com/your-org/markscrape#readme",
+  "author": "jenishpatel",
+  "homepage": "https://github.com/jenishpatel/markscrape#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-org/markscrape.git"
+    "url": "https://github.com/jenishpatel/markscrape.git"
   },
   "bugs": {
-    "url": "https://github.com/your-org/markscrape/issues"
+    "url": "https://github.com/jenishpatel/markscrape/issues"
   },
   "keywords": [
     "web-scraper",

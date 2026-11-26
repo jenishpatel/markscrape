@@ -12,10 +12,9 @@ MarkScrape is currently in active development. Security fixes are applied to the
 
 **Please do not open a public GitHub issue for security vulnerabilities.**
 
-Instead, report them privately via one of these channels:
+Instead, report them privately via **GitHub Security Advisories**:
 
-1. **GitHub Security Advisories** (preferred): Go to [Security → Advisories](https://github.com/your-org/markscrape/security/advisories/new) and open a draft advisory.
-2. **Email**: Send details to `security@your-org.example.com` with subject `[SECURITY] MarkScrape: <brief description>`.
+- Go to [Security → Advisories](https://github.com/jenishpatel/markscrape/security/advisories/new) and open a private draft advisory.
 
 ### What to include
 
