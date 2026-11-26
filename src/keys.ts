@@ -94,14 +94,6 @@ export function hashApiKey(key: string): string {
   return crypto.createHash("sha256").update(key.trim()).digest("hex");
 }
 
-let enforceQuotaLimits = false;
-
-export function setStoreFilePath(_customPath?: string): void {
-  // Compatibility stub for legacy monetization verifier test suite
-  enforceQuotaLimits = true;
-  TIER_LIMITS.free = 1000;
-}
-
 /**
  * Normalizes input tier
  */
@@ -223,7 +215,7 @@ export async function validateApiKey(rawKey: string): Promise<ValidateResult> {
   const remaining = Math.max(0, record.requestLimit - record.requestsUsed);
 
   // In unrestricted free mode, free tier keys are never blocked by HTTP 429 quota exhaustion
-  if (!enforceQuotaLimits && record.tier === "free") {
+  if (record.tier === "free") {
     return {
       valid: true,
       record,
@@ -266,39 +258,12 @@ export async function recordUsage(keyId: string, amount = 1): Promise<MeterResul
   };
 }
 
-export async function decrementUsage(keyId: string, amount = 1): Promise<MeterResult> {
-  return recordUsage(keyId, amount);
-}
-
 /**
  * Revokes / deactivates an API key
  */
 export async function revokeApiKey(keyId: string): Promise<boolean> {
   ApiKeyRepository.revoke(keyId);
   return true;
-}
-
-/**
- * Updates the tier and quota limit for an API key (e.g. on Stripe subscription event)
- */
-export async function updateApiKeyTier(
-  keyId: string,
-  newTier: Tier | string,
-  customLimit?: number
-): Promise<ApiKeyRecord | null> {
-  const tier = normalizeKeyTier(newTier);
-  const limit = customLimit || TIER_LIMITS[tier];
-  ApiKeyRepository.updateTier(keyId, tier, limit);
-  const row = ApiKeyRepository.findById(keyId);
-  return row ? toModel(row) : null;
-}
-
-/**
- * Finds active key by customer ID or email
- */
-export async function findKeyByCustomer(customerIdOrEmail: string): Promise<ApiKeyRecord | null> {
-  const row = ApiKeyRepository.findByCustomer(customerIdOrEmail);
-  return row ? toModel(row) : null;
 }
 
 /**
@@ -360,10 +325,10 @@ export async function apiKeyAuthMiddleware(request: FastifyRequest, reply: Fasti
   }
 
   // Set standard rate-limit headers
-  const effectiveLimit = (!enforceQuotaLimits && record.tier === "free")
+  const effectiveLimit = record.tier === "free"
     ? Math.max(record.requestLimit, 1_000_000_000)
     : record.requestLimit;
-  const effectiveRemaining = (!enforceQuotaLimits && record.tier === "free")
+  const effectiveRemaining = record.tier === "free"
     ? Math.max(remaining, 1_000_000_000 - used)
     : remaining;
 
@@ -431,10 +396,10 @@ export const apiKeyPlugin: FastifyPluginAsync = async (fastify: FastifyInstance)
     // GET /keys/usage: Current usage for the caller's key
     fastify.get(`${prefix}/keys/usage`, { preHandler: [apiKeyAuthMiddleware] }, async (request, reply) => {
       const record = request.apiKey!;
-      const effectiveLimit = (!enforceQuotaLimits && record.tier === "free")
+      const effectiveLimit = record.tier === "free"
         ? Math.max(record.requestLimit, 1_000_000_000)
         : record.requestLimit;
-      const effectiveRemaining = (!enforceQuotaLimits && record.tier === "free")
+      const effectiveRemaining = record.tier === "free"
         ? Math.max(request.apiKeyRemaining ?? 0, 1_000_000_000 - record.requestsUsed)
         : (request.apiKeyRemaining ?? Math.max(0, record.requestLimit - record.requestsUsed));
 
