@@ -65,57 +65,62 @@ server.addHook("onSend", async (request, reply) => {
   }
 });
 
-// Register Stripe billing plugin
-await server.register(billingPlugin);
+// Register Stripe billing plugin only when Stripe is explicitly configured
+const billingEnabled = Boolean(
+  process.env.STRIPE_SECRET_KEY && !process.env.STRIPE_SECRET_KEY.includes("placeholder")
+);
+if (billingEnabled) {
+  await server.register(billingPlugin);
 
-// Wire up Stripe webhook lifecycle events with API key provisioning
-onBillingEvent("checkout.session.completed", async (payload) => {
-  try {
-    const customerEmail = payload.customerEmail || undefined;
-    const customerId = payload.customerId || undefined;
-    const tier = payload.tier || "starter";
+  // Wire up Stripe webhook lifecycle events with API key provisioning
+  onBillingEvent("checkout.session.completed", async (payload) => {
+    try {
+      const customerEmail = payload.customerEmail || undefined;
+      const customerId = payload.customerId || undefined;
+      const tier = payload.tier || "starter";
 
-    server.log.info({ customerEmail, customerId, tier }, "Processing subscription key provisioning");
+      server.log.info({ customerEmail, customerId, tier }, "Processing subscription key provisioning");
 
-    let existingKey = customerId ? await findKeyByCustomer(customerId) : null;
-    if (!existingKey && customerEmail) {
-      existingKey = await findKeyByCustomer(customerEmail);
-    }
-
-    if (existingKey) {
-      await updateApiKeyTier(existingKey.id, tier);
-      server.log.info({ keyId: existingKey.id, tier }, "Upgraded existing API key tier");
-    } else {
-      const { rawKey, record } = await generateApiKey({
-        name: `${tier.toUpperCase()} Subscription Key`,
-        tier,
-        customerEmail,
-        customerId,
-      });
-      server.log.info(
-        { keyId: record.id, keyPrefix: record.keyPrefix, tier },
-        `Generated new API key for subscriber: ${rawKey}`
-      );
-    }
-  } catch (err) {
-    server.log.error(err, "Failed to provision/upgrade API key from billing event");
-  }
-});
-
-onBillingEvent("customer.subscription.deleted", async (payload) => {
-  try {
-    const customerId = payload.customerId;
-    if (customerId) {
-      const key = await findKeyByCustomer(customerId);
-      if (key) {
-        await updateApiKeyTier(key.id, "free");
-        server.log.info({ keyId: key.id }, "Downgraded API key to free tier after subscription cancellation");
+      let existingKey = customerId ? await findKeyByCustomer(customerId) : null;
+      if (!existingKey && customerEmail) {
+        existingKey = await findKeyByCustomer(customerEmail);
       }
+
+      if (existingKey) {
+        await updateApiKeyTier(existingKey.id, tier);
+        server.log.info({ keyId: existingKey.id, tier }, "Upgraded existing API key tier");
+      } else {
+        const { rawKey, record } = await generateApiKey({
+          name: `${tier.toUpperCase()} Subscription Key`,
+          tier,
+          customerEmail,
+          customerId,
+        });
+        server.log.info(
+          { keyId: record.id, keyPrefix: record.keyPrefix, tier },
+          `Generated new API key for subscriber: ${rawKey}`
+        );
+      }
+    } catch (err) {
+      server.log.error(err, "Failed to provision/upgrade API key from billing event");
     }
-  } catch (err) {
-    server.log.error(err, "Failed to downgrade API key after subscription cancellation");
-  }
-});
+  });
+
+  onBillingEvent("customer.subscription.deleted", async (payload) => {
+    try {
+      const customerId = payload.customerId;
+      if (customerId) {
+        const key = await findKeyByCustomer(customerId);
+        if (key) {
+          await updateApiKeyTier(key.id, "free");
+          server.log.info({ keyId: key.id }, "Downgraded API key to free tier after subscription cancellation");
+        }
+      }
+    } catch (err) {
+      server.log.error(err, "Failed to downgrade API key after subscription cancellation");
+    }
+  });
+}
 
 // Health check endpoint
 server.get("/health", async () => {
@@ -206,7 +211,12 @@ server.post<{ Body: ScrapeBody }>("/api/diff", { preHandler: [apiKeyAuthMiddlewa
 // Keyless for fast-HTTP + cache only (renderJs disabled to prevent CPU abuse)
 server.get("/r/*", async (request, reply) => {
   const rawSuffix = (request.raw.url || "").replace(/^\/r\//, "");
-  const targetUrl = decodeURIComponent(rawSuffix).trim();
+  let targetUrl = "";
+  try {
+    targetUrl = decodeURIComponent(rawSuffix).trim();
+  } catch {
+    return reply.status(400).type("text/plain; charset=utf-8").send("Error: Malformed URL encoding.");
+  }
 
   if (!targetUrl) {
     return reply.status(400).type("text/plain; charset=utf-8").send("Usage: GET /r/https://example.com");
@@ -286,8 +296,17 @@ const handleStartCrawl = async (request: any, reply: any) => {
   if (!url) {
     return reply.status(400).send({ success: false, error: "Missing required field: 'url'." });
   }
-  const job = await startCrawlJob(url, { limit, maxDepth, includePaths, excludePaths });
-  if (!job.success) return reply.status(422).send(job);
+  const job = await startCrawlJob(url, {
+    limit,
+    maxDepth,
+    includePaths,
+    excludePaths,
+    apiKeyId: request.apiKey?.id,
+  });
+  if (!job.success) {
+    const status = job.error?.includes("Too many concurrent") ? 429 : 422;
+    return reply.status(status).send(job);
+  }
   return reply.status(202).send(job);
 };
 
@@ -296,7 +315,11 @@ const handleGetCrawl = async (request: any, reply: any) => {
   if (!job) {
     return reply.status(404).send({ success: false, error: "Crawl job not found." });
   }
-  return reply.send(job);
+  if (job.apiKeyId && request.apiKey?.id !== job.apiKeyId) {
+    return reply.status(403).send({ success: false, error: "Forbidden: You do not own this crawl job." });
+  }
+  const { apiKeyId: _owner, ...publicJob } = job;
+  return reply.send(publicJob);
 };
 
 server.post("/v1/crawl", { preHandler: [apiKeyAuthMiddleware] }, handleStartCrawl);

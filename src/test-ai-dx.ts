@@ -52,25 +52,38 @@ async function runAiDxTests() {
   await app.ready();
 
   const { apiKey } = JSON.parse((await app.inject({ method: "POST", url: "/v1/keys", payload: { name: "Diff" } })).body);
-  const diff1 = JSON.parse((await app.inject({
-    method: "POST",
-    url: "/v1/diff",
-    headers: { "x-api-key": apiKey },
-    payload: { url: "https://example.com" },
-  })).body);
-  assert.equal(diff1.success, true);
-  assert.ok(diff1.diff);
+  const origFetch = globalThis.fetch;
+  const testDiffUrl = `https://93.184.216.34/diff-test-${Date.now()}`;
+  globalThis.fetch = (async () =>
+    new Response("<html><head><title>Diff Test</title></head><body><main><h1>Doc</h1><p>Stable body content for diff snapshot.</p></main></body></html>", {
+      status: 200,
+      headers: { "content-type": "text/html" },
+    })) as typeof fetch;
 
-  const diff2 = JSON.parse((await app.inject({
-    method: "POST",
-    url: "/v1/diff",
-    headers: { "x-api-key": apiKey },
-    payload: { url: "https://example.com" },
-  })).body);
-  assert.equal(diff2.diff.changed, false, "Second identical diff must report changed: false");
-  assert.equal(diff2.diff.isFirstSnapshot, false);
-  console.log("✓ Diff tracking verified (unchanged second call -> changed: false).\n");
-  await app.close();
+  try {
+    const diff1 = JSON.parse((await app.inject({
+      method: "POST",
+      url: "/v1/diff",
+      headers: { "x-api-key": apiKey },
+      payload: { url: testDiffUrl },
+    })).body);
+    assert.equal(diff1.success, true);
+    assert.ok(diff1.diff);
+    assert.equal(diff1.diff.isFirstSnapshot, true);
+
+    const diff2 = JSON.parse((await app.inject({
+      method: "POST",
+      url: "/v1/diff",
+      headers: { "x-api-key": apiKey },
+      payload: { url: testDiffUrl },
+    })).body);
+    assert.equal(diff2.diff.changed, false, "Second identical diff must report changed: false");
+    assert.equal(diff2.diff.isFirstSnapshot, false);
+    console.log("✓ Diff tracking verified (unchanged second call -> changed: false).\n");
+  } finally {
+    globalThis.fetch = origFetch;
+    await app.close();
+  }
 
   // 4. Stdio MCP Server JSON-RPC Test
   console.log("Test 4: Built-in Stdio MCP Server (dist/mcp.js)");
@@ -92,10 +105,10 @@ async function runAiDxTests() {
     jsonrpc: "2.0",
     id: 3,
     method: "tools/call",
-    params: { name: "markscrape_scrape", arguments: { url: "https://example.com", maxTokens: 100 } },
+    params: { name: "markscrape_scrape", arguments: { url: "http://127.0.0.1", maxTokens: 100 } },
   }) + "\n");
 
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 100; i++) {
     if (responses.length >= 3) break;
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -105,7 +118,9 @@ async function runAiDxTests() {
   assert.equal(responses[0].result.serverInfo.name, "markscrape-mcp");
   assert.equal(responses[1].result.tools.length, 3);
   const scrapedToolJson = JSON.parse(responses[2].result.content[0].text);
-  assert.equal(scrapedToolJson.success, true);
+  assert.equal(scrapedToolJson.url, "http://127.0.0.1");
+  assert.equal(scrapedToolJson.success, false);
+  assert.match(scrapedToolJson.error, /prohibited/i);
   console.log("✓ Stdio MCP server responded to initialize, tools/list (3 tools), and tools/call.\n");
 
   console.log("==================================================");

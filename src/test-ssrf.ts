@@ -36,10 +36,10 @@ async function runSSRFTests() {
     }
   }
 
-  // Verify legitimate public URL passes
-  const validUrl = "https://example.com";
+  // Verify legitimate public URL passes (using public IP literal so test works offline too)
+  const validUrl = "https://93.184.216.34";
   const parsed = await validateTargetUrl(validUrl);
-  assert.strictEqual(parsed.hostname, "example.com");
+  assert.strictEqual(parsed.hostname, "93.184.216.34");
   console.log(`\n✓ Legitimate public URL allowed: ${validUrl}`);
 
   console.log("\n==================================================");

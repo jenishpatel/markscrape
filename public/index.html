@@ -563,8 +563,13 @@
     }
 
     function renderSafeMarkdown(md) {
+      if (typeof DOMPurify === 'undefined') {
+        const div = document.createElement('div');
+        div.textContent = md || '';
+        return `<pre class="whitespace-pre-wrap text-xs text-slate-300">${div.innerHTML}</pre>`;
+      }
       const rawHtml = marked.parse(md || '');
-      return typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(rawHtml) : rawHtml;
+      return DOMPurify.sanitize(rawHtml);
     }
 
     function renderLinksList(links, withScrapeBtn = false) {

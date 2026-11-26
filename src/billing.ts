@@ -234,12 +234,19 @@ export function constructWebhookEvent(
   const secret = webhookSecret || process.env.STRIPE_WEBHOOK_SECRET;
   const client = stripe || getStripeClient();
 
-  // If secret is set and signature provided, perform Stripe cryptographic verification
-  if (secret && signature && typeof signature === "string") {
+  // If secret is set, ALWAYS require cryptographic Stripe signature verification
+  if (secret) {
+    if (!signature || typeof signature !== "string") {
+      throw new Error("Missing stripe-signature header");
+    }
     return client.webhooks.constructEvent(rawBody, signature, secret);
   }
 
-  // Fallback for mock/test environments without active webhook secret
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("STRIPE_WEBHOOK_SECRET is required in production");
+  }
+
+  // Fallback for local mock/test environments without active webhook secret
   if (typeof rawBody === "string") {
     try {
       return JSON.parse(rawBody) as Stripe.Event;

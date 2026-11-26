@@ -198,10 +198,23 @@ async function fetchHtmlWithBrowser(url: string): Promise<string> {
       userAgent:
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     });
-    // Skip heavy non-text assets so JS rendering stays fast
-    await page.route("**/*", (route) =>
-      ["image", "media", "font"].includes(route.request().resourceType()) ? route.abort() : route.continue()
-    );
+    // Skip heavy non-text assets and enforce SSRF validation on all subrequests/redirects
+    await page.route("**/*", async (route) => {
+      const req = route.request();
+      if (["image", "media", "font"].includes(req.resourceType())) {
+        return route.abort();
+      }
+      const reqUrl = req.url();
+      if (reqUrl === "about:blank") {
+        return route.continue();
+      }
+      try {
+        await validateTargetUrl(reqUrl);
+        return route.continue();
+      } catch {
+        return route.abort();
+      }
+    });
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 });
     await page.waitForTimeout(400);
     const html = await page.content();
@@ -757,11 +770,7 @@ export async function mapSiteUrls(targetUrl: string, limit = 100): Promise<MapRe
 
     try {
       const sitemapUrl = `${safeUrl.origin}/sitemap.xml`;
-      await validateTargetUrl(sitemapUrl);
-      const res = await fetch(sitemapUrl, {
-        headers: { "User-Agent": "MarkScrape/1.0" },
-        signal: AbortSignal.timeout(5000),
-      });
+      const res = await safeFetch(sitemapUrl, "application/xml,text/xml,*/*;q=0.8", 5000);
       if (res.ok) {
         const xml = await res.text();
         const matches = xml.matchAll(/<loc>\s*(https?:\/\/[^<\s]+)\s*<\/loc>/gi);
@@ -898,12 +907,14 @@ export interface CrawlOptions {
   includePaths?: string[];
   excludePaths?: string[];
   scrapeOptions?: ScrapeOptions;
+  apiKeyId?: string;
 }
 
 export interface CrawlJobStatus {
   success: boolean;
   jobId: string;
   url: string;
+  apiKeyId?: string;
   status: "running" | "completed" | "failed";
   total: number;
   completed: number;
@@ -913,6 +924,8 @@ export interface CrawlJobStatus {
 
 const MAX_CRAWL_PAGES = 50;
 const MAX_CRAWL_DEPTH = 3;
+const MAX_CONCURRENT_CRAWLS = 3;
+let activeCrawlJobs = 0;
 
 function matchesPathFilters(pathname: string, includePaths?: string[], excludePaths?: string[]): boolean {
   if (excludePaths?.some((p) => pathname.includes(p))) return false;
@@ -933,13 +946,22 @@ export async function startCrawlJob(targetUrl: string, options: CrawlOptions = {
   error?: string;
 }> {
   try {
+    if (activeCrawlJobs >= MAX_CONCURRENT_CRAWLS) {
+      return {
+        success: false,
+        url: targetUrl,
+        error: `Too many concurrent crawl jobs running (max ${MAX_CONCURRENT_CRAWLS}). Please retry shortly.`,
+      };
+    }
+
     const safeRoot = await validateTargetUrl(targetUrl);
     const rootStr = safeRoot.toString();
     const limit = Math.min(Math.max(1, options.limit || 10), MAX_CRAWL_PAGES);
     const maxDepth = Math.min(Math.max(0, options.maxDepth ?? 2), MAX_CRAWL_DEPTH);
     const jobId = `crawl_${crypto.randomUUID()}`;
 
-    CrawlJobRepository.create(jobId, rootStr);
+    CrawlJobRepository.create(jobId, rootStr, options.apiKeyId);
+    activeCrawlJobs++;
 
     // Run BFS crawl in background without blocking HTTP response
     void (async () => {
@@ -988,6 +1010,8 @@ export async function startCrawlJob(targetUrl: string, options: CrawlOptions = {
         CrawlJobRepository.update(jobId, "completed", results.length, results.length, results);
       } catch (err: any) {
         CrawlJobRepository.update(jobId, "failed", results.length, results.length, results, err.message);
+      } finally {
+        activeCrawlJobs = Math.max(0, activeCrawlJobs - 1);
       }
     })();
 
@@ -1008,6 +1032,7 @@ export function getCrawlJob(jobId: string): CrawlJobStatus | null {
     success: true,
     jobId: row.id,
     url: row.root_url,
+    ...(row.api_key_id ? { apiKeyId: row.api_key_id } : {}),
     status: row.status,
     total: row.total,
     completed: row.completed,
