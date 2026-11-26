@@ -1,5 +1,6 @@
 import dns from "node:dns/promises";
 import net from "node:net";
+import ipaddr from "ipaddr.js";
 
 export class SSRFError extends Error {
   constructor(message: string) {
@@ -65,45 +66,58 @@ function isPrivateIPv4(ip: string): boolean {
 }
 
 /**
- * Checks if an IPv6 address falls into private, loopback, or link-local ranges.
+ * Checks if an IPv6 address falls into any IANA special-purpose range.
+ * Uses ipaddr.js for robust parsing and range matching.
  */
 function isPrivateIPv6(ip: string): boolean {
-  const normalized = ip.toLowerCase();
+  try {
+    const addr = ipaddr.parse(ip);
+    if (addr.kind() !== "ipv6") return false;
+    // toNormalizedString so we always have full colon-hex form
+    const normalized = addr.toNormalizedString();
 
-  // Loopback ::1
-  if (normalized === "::1" || normalized === "0000:0000:0000:0000:0000:0000:0000:0001") {
-    return true;
-  }
+    // Check using ipaddr.js range matching
+    const BLOCKED_RANGES = [
+      "loopback",          // ::1
+      "unspecified",       // ::
+      "uniqueLocal",       // fc00::/7
+      "linkLocal",         // fe80::/10
+      "multicast",         // ff00::/8
+      "ipv4Mapped",        // ::ffff:0:0/96 — handled below
+      "rfc6145",           // ::ffff:0:0:0/96 (IPv4-translated)
+      "rfc6052",           // 64:ff9b::/96 (NAT64)
+      "6to4",              // 2002::/16
+      "teredo",            // 2001::/32
+    ] as const;
 
-  // Unspecified ::
-  if (normalized === "::" || normalized === "0000:0000:0000:0000:0000:0000:0000:0000") {
-    return true;
-  }
-
-  // Unique local addresses (fc00::/7) -> starts with fc or fd
-  if (/^f[cd][0-9a-f]{2}:/i.test(normalized)) {
-    return true;
-  }
-
-  // Link-local unicast (fe80::/10) -> starts with fe8, fe9, fea, feb
-  if (/^fe[89ab][0-9a-f]:/i.test(normalized)) {
-    return true;
-  }
-
-  // Multicast (ff00::/8)
-  if (/^ff[0-9a-f]{2}:/i.test(normalized)) {
-    return true;
-  }
-
-  // IPv4-mapped IPv6 (::ffff:192.168.1.1)
-  if (normalized.startsWith("::ffff:")) {
-    const ipv4Part = normalized.slice(7);
-    if (net.isIPv4(ipv4Part)) {
-      return isPrivateIPv4(ipv4Part);
+    for (const range of BLOCKED_RANGES) {
+      if ((addr as any).range() === range) return true;
     }
-  }
 
-  return false;
+    // ipv4Mapped: ::ffff:<ipv4> — check the embedded IPv4 part
+    if (normalized.startsWith("::ffff:")) {
+      const hex = normalized.slice(7).replace(/:/g, "");
+      if (hex.length === 8) {
+        const ipv4 = `${parseInt(hex.slice(0, 2), 16)}.${parseInt(hex.slice(2, 4), 16)}.${parseInt(hex.slice(4, 6), 16)}.${parseInt(hex.slice(6, 8), 16)}`;
+        return isPrivateIPv4(ipv4);
+      }
+      // dotted-decimal form ::ffff:192.168.1.1
+      const dottedMatch = normalized.slice(7).match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      if (dottedMatch) return isPrivateIPv4(normalized.slice(7));
+    }
+
+    // Discard prefix (100::/64) and Documentation prefix (2001:db8::/32)
+    if (
+      addr.match(ipaddr.parseCIDR("100::/64")) ||
+      addr.match(ipaddr.parseCIDR("2001:db8::/32"))
+    ) {
+      return true;
+    }
+
+    return false;
+  } catch {
+    return true; // Unparseable IPv6 treated as unsafe
+  }
 }
 
 /**
@@ -128,7 +142,12 @@ export async function validateTargetUrl(rawUrl: string): Promise<URL> {
     throw new SSRFError("URLs containing user authentication credentials are not permitted.");
   }
 
-  const hostname = parsedUrl.hostname.toLowerCase();
+  // Strip RFC-6874 brackets from IPv6 literals (e.g. [::1] -> ::1)
+  const rawHostname = parsedUrl.hostname;
+  const hostname = (rawHostname.startsWith("[") && rawHostname.endsWith("]")
+    ? rawHostname.slice(1, -1)
+    : rawHostname
+  ).toLowerCase();
 
   // 3. Reject immediate obvious localhost/internal hostnames
   if (
@@ -140,15 +159,33 @@ export async function validateTargetUrl(rawUrl: string): Promise<URL> {
     throw new SSRFError(`Access to local/internal domain '${hostname}' is prohibited.`);
   }
 
-  // 4. If hostname is directly an IP address
-  if (net.isIP(hostname)) {
-    if (net.isIPv4(hostname) && isPrivateIPv4(hostname)) {
+  // 4. If hostname is directly an IP address (check both IPv4 and IPv6 literal)
+  if (net.isIPv4(hostname)) {
+    if (isPrivateIPv4(hostname)) {
       throw new SSRFError(`Direct access to private IPv4 address '${hostname}' is prohibited.`);
     }
-    if (net.isIPv6(hostname) && isPrivateIPv6(hostname)) {
+    return parsedUrl;
+  }
+  if (net.isIPv6(hostname)) {
+    if (isPrivateIPv6(hostname)) {
       throw new SSRFError(`Direct access to private IPv6 address '${hostname}' is prohibited.`);
     }
     return parsedUrl;
+  }
+  // Also try ipaddr.js to catch unusual formats (hex-encoded IPv4-mapped, etc.)
+  try {
+    const addr = ipaddr.parse(hostname);
+    if (addr.kind() === "ipv4" && isPrivateIPv4(addr.toString())) {
+      throw new SSRFError(`Direct access to private IPv4 address '${hostname}' is prohibited.`);
+    }
+    if (addr.kind() === "ipv6" && isPrivateIPv6(addr.toNormalizedString())) {
+      throw new SSRFError(`Direct access to private IPv6 address '${hostname}' is prohibited.`);
+    }
+    // It parsed as an IP — no need to do DNS
+    return parsedUrl;
+  } catch (e) {
+    if (e instanceof SSRFError) throw e;
+    // Not an IP literal — fall through to DNS resolution
   }
 
   // 5. Resolve DNS records and verify every returned address

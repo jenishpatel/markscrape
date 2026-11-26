@@ -2,6 +2,16 @@ import crypto from "node:crypto";
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest, FastifyReply } from "fastify";
 import { ApiKeyRepository, type DbApiKeyRecord } from "./db.js";
 
+/** Timing-safe string comparison to prevent secret enumeration via timing attacks */
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Supported API subscription tiers and their monthly request quotas
  */
@@ -95,15 +105,15 @@ export function hashApiKey(key: string): string {
 }
 
 /**
- * Normalizes input tier
+ * Normalizes input tier — defaults to "free" (no paid plans)
  */
 export function normalizeKeyTier(tierInput?: string): Tier {
-  if (!tierInput) return "starter";
+  if (!tierInput) return "free";
   const normalized = tierInput.trim().toLowerCase();
   if (normalized === "free" || normalized === "starter" || normalized === "growth" || normalized === "scale") {
     return normalized as Tier;
   }
-  return "starter";
+  return "free";
 }
 
 /**
@@ -314,7 +324,9 @@ export async function apiKeyAuthMiddleware(request: FastifyRequest, reply: Fasti
   const record = validation.record;
 
   // Only meter/increment usage on actual extraction/action endpoints, not read-only usage inspect endpoints
-  const isReadOnly = request.url.includes("/usage") || request.method === "GET";
+  // Use routeOptions.url (the route pattern) to prevent ?x=/usage query string bypass
+  const routePattern: string = (request as any).routeOptions?.url ?? "";
+  const isReadOnly = routePattern.includes("/usage") || request.method === "GET";
   let remaining = Math.max(0, record.requestLimit - record.requestsUsed);
   let used = record.requestsUsed;
 
@@ -352,11 +364,13 @@ export const apiKeyPlugin: FastifyPluginAsync = async (fastify: FastifyInstance)
       async (request, reply) => {
         const { name, tier, customLimit, customerEmail } = request.body || {};
         const adminSecret = process.env.ADMIN_SECRET;
-        const isAuthorizedAdmin = Boolean(adminSecret) && request.headers["x-admin-secret"] === adminSecret;
-        const restrictToFree = process.env.NODE_ENV === "production" || Boolean(adminSecret);
-
-        const effectiveTier = restrictToFree && !isAuthorizedAdmin ? "free" : tier;
-        const effectiveLimit = restrictToFree && !isAuthorizedAdmin ? undefined : customLimit;
+        const providedSecret = request.headers["x-admin-secret"];
+        const isAuthorizedAdmin = Boolean(adminSecret) &&
+          typeof providedSecret === "string" &&
+          timingSafeEqual(adminSecret as string, providedSecret);
+        // Always restrict to free tier unless caller is an authorized admin
+        const effectiveTier = isAuthorizedAdmin ? tier : "free";
+        const effectiveLimit = isAuthorizedAdmin ? customLimit : undefined;
         const { rawKey, record } = await generateApiKey({
           name,
           tier: effectiveTier,
@@ -382,11 +396,11 @@ export const apiKeyPlugin: FastifyPluginAsync = async (fastify: FastifyInstance)
       }
     );
 
-    // GET /keys: List all keys (requires admin secret in production or when ADMIN_SECRET is set)
+    // GET /keys: List all keys (always requires admin secret)
     fastify.get(`${prefix}/keys`, async (request, reply) => {
       const adminSecret = process.env.ADMIN_SECRET;
-      const requireAdmin = process.env.NODE_ENV === "production" || Boolean(adminSecret);
-      if (requireAdmin && (!adminSecret || request.headers["x-admin-secret"] !== adminSecret)) {
+      const providedSecret = request.headers["x-admin-secret"];
+      if (!adminSecret || typeof providedSecret !== "string" || !timingSafeEqual(adminSecret as string, providedSecret)) {
         return reply.status(403).send({ success: false, error: "Forbidden: Admin secret required to list keys." });
       }
       const keys = await listApiKeys();
@@ -422,11 +436,11 @@ export const apiKeyPlugin: FastifyPluginAsync = async (fastify: FastifyInstance)
       });
     });
 
-    // DELETE /keys/:id: Revoke an API key (requires admin secret in production or when ADMIN_SECRET is set)
+    // DELETE /keys/:id: Revoke an API key (always requires admin secret)
     fastify.delete<{ Params: { id: string } }>(`${prefix}/keys/:id`, async (request, reply) => {
       const adminSecret = process.env.ADMIN_SECRET;
-      const requireAdmin = process.env.NODE_ENV === "production" || Boolean(adminSecret);
-      if (requireAdmin && (!adminSecret || request.headers["x-admin-secret"] !== adminSecret)) {
+      const providedSecret = request.headers["x-admin-secret"];
+      if (!adminSecret || typeof providedSecret !== "string" || !timingSafeEqual(adminSecret as string, providedSecret)) {
         return reply.status(403).send({ success: false, error: "Forbidden: Admin secret required to revoke keys." });
       }
       const { id } = request.params;

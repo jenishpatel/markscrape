@@ -522,7 +522,9 @@ export function parseHtmlToMarkdown(
       // Ignore invalid includeSelector
     }
   } else if (onlyMainContent) {
-    const reader = new Readability(doc, { charThreshold: 20 });
+    // Clone doc BEFORE passing to Readability — it mutates the DOM in-place
+    // which would strip links/images needed by extractCleanLinks/extractCleanImages
+    const reader = new Readability(doc.cloneNode(true) as Document, { charThreshold: 20 });
     const article = reader.parse();
     if (article?.content) {
       contentHtml = article.content;

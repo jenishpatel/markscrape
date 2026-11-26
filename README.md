@@ -41,11 +41,12 @@ docker run -p 3001:3001 -e ADMIN_SECRET=your_secret markscrape
   "mcpServers": {
     "markscrape": {
       "command": "node",
-      "args": ["S:/new peojwct/dist/mcp.js"]
+      "args": ["/absolute/path/to/markscrape/dist/mcp.js"]
     }
   }
 }
 ```
+> **Build first:** Run `pnpm run build` before using the MCP server.
 
 ---
 
@@ -89,8 +90,10 @@ curl -X POST http://localhost:3001/v1/scrape \
 ## 🔒 Production Security Checklist
 
 Before exposing MarkScrape on the public internet:
-1. Set `NODE_ENV=production` and a strong `ADMIN_SECRET` in `.env` (locks down `POST /v1/keys` to `free` tier only and requires `x-admin-secret` on `GET /v1/keys` and `DELETE /v1/keys/:id`).
-2. Lower the global IP rate limit in `src/index.ts` (e.g. `60/min`) and put Cloudflare in front of your domain.
+1. Set environment variables directly in your shell or process manager (MarkScrape reads them from `process.env` — not from a `.env` file at runtime unless you use `node --env-file=.env dist/index.js`).
+2. Set a strong `ADMIN_SECRET` — this locks `GET /v1/keys` and `DELETE /v1/keys/:id` behind `x-admin-secret` header authentication.
+3. `NODE_ENV=production` is set automatically in the Docker image — set it in your shell/systemd too.
+4. Lower the global IP rate limit in `src/index.ts` (e.g. `max: 60`) and put Cloudflare in front of your domain.
 
 ---
 

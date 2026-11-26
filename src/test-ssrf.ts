@@ -20,6 +20,18 @@ async function runSSRFTests() {
     "ftp://example.com/file.txt",
     "gopher://127.0.0.1:70",
     "http://user:pass@example.com",
+    "http://[::1]/",
+    "http://[::1]:3001/admin",
+    "http://[::ffff:127.0.0.1]/",
+    "http://[::ffff:7f00:1]/",
+    "http://[::ffff:169.254.169.254]/latest/meta-data/",
+    "http://[fe80::1]/",
+    "http://[fc00::1]/",
+    "http://[fd12:3456:789a::1]/",
+    "http://[64:ff9b::127.0.0.1]/",
+    "http://[2002:7f00:0001::]/",
+    "http://[2001::1]/",
+    "http://[100::1]/",
   ];
 
   let passed = 0;

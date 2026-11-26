@@ -1,20 +1,36 @@
 import Database, { type Database as DatabaseType } from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
 
-// Ensure data directory exists
-const dataDir = path.resolve(process.cwd(), "data");
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+// Determine database path: DATABASE_PATH env var > ~/.markscrape/markscrape.db (for global MCP installs) > ./data/markscrape.db
+function resolveDbPath(): string {
+  if (process.env.DATABASE_PATH) {
+    return path.resolve(process.env.DATABASE_PATH);
+  }
+  // For MCP stdio installs (no writable cwd), use home directory
+  const dataDir = path.resolve(process.cwd(), "data");
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    // Test write access
+    fs.accessSync(process.cwd(), fs.constants.W_OK);
+    return path.join(dataDir, "markscrape.db");
+  } catch {
+    // Fall back to user home directory
+    const homeDir = path.join(os.homedir(), ".markscrape");
+    fs.mkdirSync(homeDir, { recursive: true });
+    return path.join(homeDir, "markscrape.db");
+  }
 }
 
-const dbPath = path.join(dataDir, "markscrape.db");
+const dbPath = resolveDbPath();
 
 export const db: DatabaseType = new Database(dbPath);
 
 // Enable Write-Ahead Logging (WAL) for high performance and concurrency
 db.pragma("journal_mode = WAL");
 db.pragma("synchronous = NORMAL");
+db.pragma("busy_timeout = 5000"); // Wait up to 5s when db is locked
 
 // Initialize Schema
 db.exec(`
@@ -67,6 +83,15 @@ try {
   db.exec(`ALTER TABLE crawl_jobs ADD COLUMN api_key_id TEXT`);
 } catch {
   // Column already exists
+}
+
+// On startup, reconcile any crawl jobs that were left as 'running' (crashed process)
+try {
+  db.prepare(
+    `UPDATE crawl_jobs SET status = 'failed', error = 'Server restarted while crawl was running', updated_at = ? WHERE status = 'running'`
+  ).run(new Date().toISOString());
+} catch {
+  // Ignore reconciliation errors (e.g. table not yet created)
 }
 
 export interface DbApiKeyRecord {

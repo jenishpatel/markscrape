@@ -1,8 +1,42 @@
 {
-  "name": "markscrape-api",
+  "name": "markscrape",
   "version": "1.0.0",
   "type": "module",
-  "description": "High-speed Web-to-Markdown Scraper API for AI and LLMs",
+  "description": "High-speed Web-to-Markdown Scraper API for AI and LLMs — 100% free and self-hostable",
+  "license": "MIT",
+  "author": "MarkScrape Contributors",
+  "homepage": "https://github.com/your-org/markscrape#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-org/markscrape.git"
+  },
+  "bugs": {
+    "url": "https://github.com/your-org/markscrape/issues"
+  },
+  "keywords": [
+    "web-scraper",
+    "markdown",
+    "llm",
+    "rag",
+    "mcp",
+    "api",
+    "fastify",
+    "readability",
+    "pdf",
+    "crawl",
+    "open-source",
+    "self-hosted"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=8.0.0"
+  },
+  "files": [
+    "dist",
+    "public",
+    "README.md",
+    "LICENSE"
+  ],
   "main": "dist/index.js",
   "bin": {
     "markscrape-mcp": "dist/mcp.js"
@@ -12,8 +46,10 @@
     "mcp": "tsx src/mcp.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "tsx src/test-free-mode.ts",
-    "test:e2e": "tsx src/test-free-mode.ts"
+    "test": "tsx src/test-free-mode.ts && tsx src/test-ssrf.ts && tsx src/test-ai-dx.ts",
+    "test:all": "pnpm run build && tsx src/test-free-mode.ts && tsx src/test-ssrf.ts && tsx src/test-ai-dx.ts",
+    "test:e2e": "tsx src/test-free-mode.ts",
+    "prepublishOnly": "pnpm run build"
   },
   "dependencies": {
     "@fastify/cors": "^9.0.1",
@@ -22,6 +58,7 @@
     "@mozilla/readability": "^0.5.0",
     "better-sqlite3": "^13.2.0",
     "fastify": "^4.28.1",
+    "ipaddr.js": "^2.5.0",
     "jsdom": "^24.1.1",
     "playwright-core": "^1.65.1",
     "turndown": "^7.2.0",

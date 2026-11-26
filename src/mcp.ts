@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+// Redirect all console output to stderr — stdout is the JSON-RPC protocol channel
+const _origLog = console.log.bind(console);
+console.log = (...args: unknown[]) => console.error(...args);
+
 import readline from "node:readline";
 import { scrapeUrlToMarkdown, mapSiteUrls, generateLlmsTxt } from "./engine.js";
 
@@ -88,10 +92,15 @@ async function handleRequest(req: any): Promise<void> {
       } else {
         return send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${name}` } });
       }
+      // Surface engine-level failures as MCP errors
+      const isErr = data !== null && typeof data === "object" && (data as any).success === false;
       return send({
         jsonrpc: "2.0",
         id,
-        result: { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] },
+        result: {
+          isError: isErr,
+          content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+        },
       });
     } catch (err: any) {
       return send({
@@ -109,7 +118,17 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
+  let req: unknown;
   try {
-    void handleRequest(JSON.parse(trimmed));
-  } catch {}
+    req = JSON.parse(trimmed);
+  } catch {
+    // Malformed JSON — return JSON-RPC parse error
+    send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: invalid JSON" } });
+    return;
+  }
+  if (req === null || typeof req !== "object") {
+    send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+    return;
+  }
+  void handleRequest(req as Record<string, unknown>);
 });
