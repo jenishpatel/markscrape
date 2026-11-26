@@ -4,7 +4,15 @@ import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { scrapeUrlToMarkdown, mapSiteUrls, batchScrapeUrls, generateLlmsTxt, type ScrapeFormat } from "./engine.js";
+import {
+  scrapeUrlToMarkdown,
+  mapSiteUrls,
+  batchScrapeUrls,
+  generateLlmsTxt,
+  startCrawlJob,
+  getCrawlJob,
+  type ScrapeFormat,
+} from "./engine.js";
 import {
   apiKeyPlugin,
   apiKeyAuthMiddleware,
@@ -190,11 +198,20 @@ server.get("/r/*", async (request, reply) => {
     return reply.status(400).type("text/plain; charset=utf-8").send("Usage: GET /r/https://example.com");
   }
 
+  const targetSel = typeof request.headers["x-target-selector"] === "string"
+    ? request.headers["x-target-selector"].trim()
+    : undefined;
+  const removeSelHeader = typeof request.headers["x-remove-selector"] === "string"
+    ? request.headers["x-remove-selector"].split(",").map((s) => s.trim()).filter(Boolean)
+    : undefined;
+
   const result = await scrapeUrlToMarkdown(targetUrl, {
     formats: ["markdown"],
     onlyMainContent: true,
     renderJs: false,
     maxAge: 300,
+    includeSelector: targetSel,
+    excludeSelectors: removeSelHeader,
   });
 
   if (!result.success) {
@@ -248,6 +265,30 @@ const handleLlmsTxt = async (request: any, reply: any) => {
 
 server.post("/v1/llms-txt", { preHandler: [apiKeyAuthMiddleware] }, handleLlmsTxt);
 server.post("/api/llms-txt", { preHandler: [apiKeyAuthMiddleware] }, handleLlmsTxt);
+
+// Async Full-Site Crawler: POST /v1/crawl & GET /v1/crawl/:id
+const handleStartCrawl = async (request: any, reply: any) => {
+  const { url, limit, maxDepth, includePaths, excludePaths } = request.body || {};
+  if (!url) {
+    return reply.status(400).send({ success: false, error: "Missing required field: 'url'." });
+  }
+  const job = await startCrawlJob(url, { limit, maxDepth, includePaths, excludePaths });
+  if (!job.success) return reply.status(422).send(job);
+  return reply.status(202).send(job);
+};
+
+const handleGetCrawl = async (request: any, reply: any) => {
+  const job = getCrawlJob(request.params.id);
+  if (!job) {
+    return reply.status(404).send({ success: false, error: "Crawl job not found." });
+  }
+  return reply.send(job);
+};
+
+server.post("/v1/crawl", { preHandler: [apiKeyAuthMiddleware] }, handleStartCrawl);
+server.post("/api/crawl", { preHandler: [apiKeyAuthMiddleware] }, handleStartCrawl);
+server.get("/v1/crawl/:id", { preHandler: [apiKeyAuthMiddleware] }, handleGetCrawl);
+server.get("/api/crawl/:id", { preHandler: [apiKeyAuthMiddleware] }, handleGetCrawl);
 
 // Start the server if directly executed
 const PORT = Number(process.env.PORT) || 3001;

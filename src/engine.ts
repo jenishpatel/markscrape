@@ -7,9 +7,19 @@ import { gfm } from "turndown-plugin-gfm";
 import { extractText } from "unpdf";
 import { chromium } from "playwright-core";
 import { validateTargetUrl } from "./security.js";
-import { ScrapeCacheRepository } from "./db.js";
+import { ScrapeCacheRepository, CrawlJobRepository } from "./db.js";
 
-export type ScrapeFormat = "markdown" | "html" | "links";
+export type ScrapeFormat = "markdown" | "html" | "links" | "images" | "metadata";
+
+export interface PageMetadata {
+  title?: string;
+  description?: string;
+  ogTitle?: string;
+  ogDescription?: string;
+  ogImage?: string;
+  canonical?: string;
+  language?: string;
+}
 
 export interface MarkdownChunk {
   heading: string;
@@ -36,6 +46,8 @@ export interface ScrapeResult {
   markdown: string;
   html?: string;
   links?: string[];
+  images?: string[];
+  metadata?: PageMetadata;
   chunks?: MarkdownChunk[];
   contentType?: "html" | "pdf";
   cached?: boolean;
@@ -203,6 +215,45 @@ function extractCleanLinks(doc: Document, baseUrl: string): string[] {
   return Array.from(seen);
 }
 
+function extractCleanImages(doc: Document, baseUrl: string): string[] {
+  const seen = new Set<string>();
+  const imgs = doc.querySelectorAll("img[src]");
+  for (const img of imgs) {
+    const rawSrc = img.getAttribute("src")?.trim();
+    if (!rawSrc || rawSrc.startsWith("data:")) continue;
+    try {
+      const resolved = new URL(rawSrc, baseUrl);
+      if (resolved.protocol === "http:" || resolved.protocol === "https:") {
+        seen.add(resolved.toString());
+      }
+    } catch {}
+  }
+  return Array.from(seen);
+}
+
+function extractMetadata(doc: Document, baseUrl: string): PageMetadata {
+  const getMeta = (attr: string, val: string): string | undefined =>
+    doc.querySelector(`meta[${attr}="${val}"]`)?.getAttribute("content")?.trim() || undefined;
+
+  const canonicalRaw = doc.querySelector('link[rel="canonical"]')?.getAttribute("href")?.trim();
+  let canonical: string | undefined;
+  if (canonicalRaw) {
+    try {
+      canonical = new URL(canonicalRaw, baseUrl).toString();
+    } catch {}
+  }
+
+  return {
+    title: doc.title?.trim() || undefined,
+    description: getMeta("name", "description"),
+    ogTitle: getMeta("property", "og:title"),
+    ogDescription: getMeta("property", "og:description"),
+    ogImage: getMeta("property", "og:image"),
+    canonical,
+    language: doc.documentElement?.getAttribute("lang")?.trim() || undefined,
+  };
+}
+
 /**
  * Splits Markdown cleanly along #, ##, ### heading boundaries for RAG vector indexing.
  */
@@ -301,12 +352,15 @@ export function parseHtmlToMarkdown(
   contentHtml: string;
   markdown: string;
   links?: string[];
+  images?: string[];
+  metadata?: PageMetadata;
   chunks?: MarkdownChunk[];
 } {
   const formats = options.formats?.length ? options.formats : ["markdown"];
   const onlyMainContent = options.onlyMainContent !== false;
   const dom = new JSDOM(html, { url: baseUrl });
   const doc = dom.window.document;
+  const metadata = formats.includes("metadata") ? extractMetadata(doc, baseUrl) : undefined;
 
   // Strip cookie banners + caller-provided excludeSelectors
   const toRemove = [...DEFAULT_NOISE_SELECTORS, ...(options.excludeSelectors || [])];
@@ -319,6 +373,7 @@ export function parseHtmlToMarkdown(
   }
 
   let links: string[] | undefined;
+  let images: string[] | undefined;
   let contentHtml = doc.body?.innerHTML || html;
   let title = doc.title || "Untitled";
   let byline: string | undefined;
@@ -329,9 +384,10 @@ export function parseHtmlToMarkdown(
       const matched = Array.from(doc.querySelectorAll(options.includeSelector));
       if (matched.length > 0) {
         contentHtml = matched.map((el) => el.outerHTML).join("\n");
-        if (formats.includes("links")) {
+        if (formats.includes("links") || formats.includes("images")) {
           const subDom = new JSDOM(contentHtml, { url: baseUrl });
-          links = extractCleanLinks(subDom.window.document, baseUrl);
+          if (formats.includes("links")) links = extractCleanLinks(subDom.window.document, baseUrl);
+          if (formats.includes("images")) images = extractCleanImages(subDom.window.document, baseUrl);
         }
       }
     } catch {
@@ -351,11 +407,14 @@ export function parseHtmlToMarkdown(
   if (formats.includes("links") && !links) {
     links = extractCleanLinks(doc, baseUrl);
   }
+  if (formats.includes("images") && !images) {
+    images = extractCleanImages(doc, baseUrl);
+  }
 
   const markdown = formats.includes("markdown") ? turndown.turndown(contentHtml).trim() : "";
   const chunks = options.chunkSize && markdown ? chunkMarkdownByHeading(markdown, options.chunkSize) : undefined;
 
-  return { title: title.trim(), byline, excerpt, contentHtml, markdown, links, chunks };
+  return { title: title.trim(), byline, excerpt, contentHtml, markdown, links, images, metadata, chunks };
 }
 
 /**
@@ -472,6 +531,8 @@ export async function scrapeUrlToMarkdown(
       markdown: parsed.markdown,
       ...(formats.includes("html") ? { html: parsed.contentHtml } : {}),
       ...(parsed.links ? { links: parsed.links } : {}),
+      ...(parsed.images ? { images: parsed.images } : {}),
+      ...(parsed.metadata ? { metadata: parsed.metadata } : {}),
       ...(parsed.chunks ? { chunks: parsed.chunks } : {}),
       contentType: "html",
       cached: false,
@@ -653,5 +714,129 @@ export async function generateLlmsTxt(targetUrl: string, limit = 15): Promise<Ll
     pageCount: validPages.length,
     llmsTxt: indexLines.join("\n"),
     llmsFullTxt: fullSections.join("\n\n---\n\n"),
+  };
+}
+
+export interface CrawlOptions {
+  limit?: number;
+  maxDepth?: number;
+  includePaths?: string[];
+  excludePaths?: string[];
+  scrapeOptions?: ScrapeOptions;
+}
+
+export interface CrawlJobStatus {
+  success: boolean;
+  jobId: string;
+  url: string;
+  status: "running" | "completed" | "failed";
+  total: number;
+  completed: number;
+  results: ScrapeResult[];
+  error?: string;
+}
+
+const MAX_CRAWL_PAGES = 50;
+const MAX_CRAWL_DEPTH = 3;
+
+function matchesPathFilters(pathname: string, includePaths?: string[], excludePaths?: string[]): boolean {
+  if (excludePaths?.some((p) => pathname.includes(p))) return false;
+  if (includePaths && includePaths.length > 0) {
+    return includePaths.some((p) => pathname.includes(p));
+  }
+  return true;
+}
+
+/**
+ * Starts an async SQLite-backed BFS site crawl job and returns its jobId immediately.
+ */
+export async function startCrawlJob(targetUrl: string, options: CrawlOptions = {}): Promise<{
+  success: boolean;
+  jobId?: string;
+  status?: "running";
+  url: string;
+  error?: string;
+}> {
+  try {
+    const safeRoot = await validateTargetUrl(targetUrl);
+    const rootStr = safeRoot.toString();
+    const limit = Math.min(Math.max(1, options.limit || 10), MAX_CRAWL_PAGES);
+    const maxDepth = Math.min(Math.max(0, options.maxDepth ?? 2), MAX_CRAWL_DEPTH);
+    const jobId = `crawl_${crypto.randomUUID()}`;
+
+    CrawlJobRepository.create(jobId, rootStr);
+
+    // Run BFS crawl in background without blocking HTTP response
+    void (async () => {
+      const visited = new Set<string>([rootStr]);
+      const queue: Array<{ url: string; depth: number }> = [{ url: rootStr, depth: 0 }];
+      const results: ScrapeResult[] = [];
+
+      try {
+        while (queue.length > 0 && results.length < limit) {
+          const batchSize = Math.min(3, limit - results.length, queue.length);
+          const batch = queue.splice(0, batchSize);
+
+          const scraped = await Promise.all(
+            batch.map((item) =>
+              scrapeUrlToMarkdown(item.url, {
+                ...options.scrapeOptions,
+                formats: ["markdown", "links", "metadata"],
+                renderJs: false,
+              }).then((res) => ({ res, depth: item.depth }))
+            )
+          );
+
+          for (const { res, depth } of scraped) {
+            results.push(res);
+            if (res.success && depth < maxDepth && res.links) {
+              for (const nextLink of res.links) {
+                if (visited.size >= limit * 2) break;
+                try {
+                  const u = new URL(nextLink);
+                  if (
+                    u.hostname === safeRoot.hostname &&
+                    !visited.has(u.toString()) &&
+                    matchesPathFilters(u.pathname, options.includePaths, options.excludePaths)
+                  ) {
+                    visited.add(u.toString());
+                    queue.push({ url: u.toString(), depth: depth + 1 });
+                  }
+                } catch {}
+              }
+            }
+          }
+
+          CrawlJobRepository.update(jobId, "running", Math.min(visited.size, limit), results.length, results);
+        }
+
+        CrawlJobRepository.update(jobId, "completed", results.length, results.length, results);
+      } catch (err: any) {
+        CrawlJobRepository.update(jobId, "failed", results.length, results.length, results, err.message);
+      }
+    })();
+
+    return { success: true, jobId, status: "running", url: rootStr };
+  } catch (err: any) {
+    return { success: false, url: targetUrl, error: err.message || "Invalid crawl target URL" };
+  }
+}
+
+export function getCrawlJob(jobId: string): CrawlJobStatus | null {
+  const row = CrawlJobRepository.findById(jobId);
+  if (!row) return null;
+  let results: ScrapeResult[] = [];
+  try {
+    results = JSON.parse(row.results_json);
+  } catch {}
+  return {
+    success: true,
+    jobId: row.id,
+    url: row.root_url,
+    status: row.status,
+    total: row.total,
+    completed: row.completed,
+    results,
+    ...(row.error ? { error: row.error } : {}),
   };
 }

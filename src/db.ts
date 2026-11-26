@@ -40,6 +40,18 @@ db.exec(`
     result_json TEXT NOT NULL,
     created_at INTEGER NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS crawl_jobs (
+    id TEXT PRIMARY KEY,
+    root_url TEXT NOT NULL,
+    status TEXT NOT NULL,
+    total INTEGER NOT NULL DEFAULT 0,
+    completed INTEGER NOT NULL DEFAULT 0,
+    results_json TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
 `);
 
 export interface DbApiKeyRecord {
@@ -186,5 +198,50 @@ export const ScrapeCacheRepository = {
 
   set(cacheKey: string, result: unknown): void {
     stmtSetCache.run(cacheKey, JSON.stringify(result), Date.now());
+  },
+};
+
+export interface DbCrawlJob {
+  id: string;
+  root_url: string;
+  status: "running" | "completed" | "failed";
+  total: number;
+  completed: number;
+  results_json: string;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const stmtInsertCrawl = db.prepare(`
+  INSERT INTO crawl_jobs (id, root_url, status, total, completed, results_json, error, created_at, updated_at)
+  VALUES (?, ?, 'running', 0, 0, '[]', NULL, ?, ?)
+`);
+const stmtUpdateCrawl = db.prepare(`
+  UPDATE crawl_jobs SET status = ?, total = ?, completed = ?, results_json = ?, error = ?, updated_at = ?
+  WHERE id = ?
+`);
+const stmtGetCrawl = db.prepare(`SELECT * FROM crawl_jobs WHERE id = ? LIMIT 1`);
+
+export const CrawlJobRepository = {
+  create(id: string, rootUrl: string): void {
+    const now = new Date().toISOString();
+    stmtInsertCrawl.run(id, rootUrl, now, now);
+  },
+
+  update(
+    id: string,
+    status: "running" | "completed" | "failed",
+    total: number,
+    completed: number,
+    results: unknown[],
+    error: string | null = null
+  ): void {
+    stmtUpdateCrawl.run(status, total, completed, JSON.stringify(results), error, new Date().toISOString(), id);
+  },
+
+  findById(id: string): DbCrawlJob | null {
+    const row = stmtGetCrawl.get(id) as DbCrawlJob | undefined;
+    return row || null;
   },
 };

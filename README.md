@@ -40,6 +40,8 @@ docker run -p 3001:3001 -e ADMIN_SECRET=your_secret markscrape
 ### 1. Instant URL Reader (Keyless)
 ```bash
 curl http://localhost:3001/r/https://example.com
+# Optional Jina-style selector headers:
+# -H "X-Target-Selector: article.docs" -H "X-Remove-Selector: nav, footer"
 ```
 
 ### 2. Full Scrape (`POST /v1/scrape`)
@@ -49,7 +51,7 @@ curl -X POST http://localhost:3001/v1/scrape \
   -H "X-API-Key: mk_live_..." \
   -d '{
     "url": "https://example.com",
-    "formats": ["markdown", "links"],
+    "formats": ["markdown", "links", "images", "metadata"],
     "onlyMainContent": true,
     "renderJs": false,
     "chunkSize": 1000,
@@ -57,7 +59,9 @@ curl -X POST http://localhost:3001/v1/scrape \
   }'
 ```
 
-### 3. Site Mapper, Batch & `llms.txt`
+### 3. Site Crawler, Mapper, Batch & `llms.txt`
+* `POST /v1/crawl` — `{ "url": "https://docs.example.com", "limit": 20, "maxDepth": 2 }` -> returns `jobId` (`202 Accepted`)
+* `GET /v1/crawl/:id` — Poll crawl job status (`running` / `completed`) and results
 * `POST /v1/map` — `{ "url": "https://docs.example.com", "limit": 100 }`
 * `POST /v1/batch/scrape` — `{ "urls": ["https://...", "https://..."] }` *(max 25)*
 * `POST /v1/llms-txt` — `{ "url": "https://docs.example.com", "limit": 15 }`
