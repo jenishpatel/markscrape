@@ -39,14 +39,10 @@ await server.register(cors, {
   methods: ["GET", "POST", "DELETE"],
 });
 
-// Rate limiting with high headroom for evaluation and testing
+// Rate limiting (configurable via RATE_LIMIT_MAX env var; defaults to 120 req/min per IP)
 await server.register(rateLimit, {
-  max: 10000,
+  max: Number(process.env.RATE_LIMIT_MAX) || 120,
   timeWindow: "1 minute",
-  allowList: (req) => {
-    const ip = req.ip;
-    return ip === "127.0.0.1" || ip === "::1" || ip === "localhost";
-  },
 });
 
 // Register API key management plugin
@@ -54,7 +50,8 @@ await server.register(apiKeyPlugin);
 
 // Refund optimistic API quota on failed requests (400/422/500) so users are only charged on success
 server.addHook("onSend", async (request, reply) => {
-  if (request.apiKey && reply.statusCode >= 400 && request.method !== "GET" && !request.url.includes("/usage")) {
+  const routePattern: string = (request as any).routeOptions?.url ?? "";
+  if (request.apiKey && reply.statusCode >= 400 && request.method !== "GET" && !routePattern.includes("/usage")) {
     const meter = await recordUsage(request.apiKey.id, -1);
     reply.header("X-RateLimit-Remaining", meter.remaining);
     reply.header("X-RateLimit-Used", meter.used);
@@ -90,10 +87,16 @@ const handleScrape = async (request: any, reply: any) => {
   const { url, formats, onlyMainContent, renderJs, maxAge, includeSelector, excludeSelectors, chunkSize, section, maxTokens, diff } =
     request.body || {};
 
-  if (!url) {
+  if (!url || typeof url !== "string") {
     return reply.status(400).send({
       success: false,
       error: "Missing required field: 'url'. Please provide a valid web address.",
+    });
+  }
+  if (formats !== undefined && !Array.isArray(formats)) {
+    return reply.status(400).send({
+      success: false,
+      error: "Invalid field: 'formats' must be an array of format strings.",
     });
   }
 

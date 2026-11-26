@@ -630,7 +630,7 @@ export async function scrapeUrlToMarkdown(
       }
 
       const contentType = (response.headers.get("content-type") || "").toLowerCase();
-      if (contentType.includes("application/pdf") || normalizedUrl.toLowerCase().endsWith(".pdf")) {
+      if (contentType.includes("application/pdf") || safeUrl.pathname.toLowerCase().endsWith(".pdf")) {
         const arrayBuf = await response.arrayBuffer();
         if (arrayBuf.byteLength > MAX_PAYLOAD_BYTES) {
           throw new Error("Target PDF exceeded 10 MB limit.");
@@ -646,8 +646,16 @@ export async function scrapeUrlToMarkdown(
 
     if (pdfBuffer) {
       const { text, totalPages } = await extractText(pdfBuffer, { mergePages: true });
-      const cleanText = (text || "").trim();
-      const titleFromUrl = decodeURIComponent(safeUrl.pathname.split("/").pop() || "PDF Document");
+      let cleanText = (text || "").trim();
+      if (options.maxTokens && options.maxTokens > 0 && cleanText) {
+        cleanText = trimToTokenBudget(cleanText, options.maxTokens);
+      }
+      let titleFromUrl = "PDF Document";
+      try {
+        titleFromUrl = decodeURIComponent(safeUrl.pathname.split("/").pop() || "PDF Document");
+      } catch {
+        titleFromUrl = safeUrl.pathname.split("/").pop() || "PDF Document";
+      }
       const words = cleanText ? cleanText.split(/\s+/).filter(Boolean).length : 0;
       const chunks =
         options.chunkSize && cleanText ? chunkMarkdownByHeading(cleanText, options.chunkSize) : undefined;
@@ -681,7 +689,9 @@ export async function scrapeUrlToMarkdown(
 
     let diffResult: DiffResult | undefined;
     if (options.diff) {
-      const urlHash = crypto.createHash("sha256").update(normalizedUrl).digest("hex");
+      // Include section/maxTokens in snapshot key so filtered/trimmed scrapes don't overwrite full-page snapshots
+      const snapshotKey = `${normalizedUrl}|s=${options.section || ""}|t=${options.maxTokens || ""}`;
+      const urlHash = crypto.createHash("sha256").update(snapshotKey).digest("hex");
       const contentHash = crypto.createHash("sha256").update(parsed.markdown).digest("hex");
       const prev = SnapshotRepository.get(urlHash);
       if (!prev) {
