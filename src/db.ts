@@ -52,6 +52,14 @@ db.exec(`
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS page_snapshots (
+    url_hash TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    markdown TEXT NOT NULL,
+    captured_at TEXT NOT NULL
+  );
 `);
 
 export interface DbApiKeyRecord {
@@ -243,5 +251,30 @@ export const CrawlJobRepository = {
   findById(id: string): DbCrawlJob | null {
     const row = stmtGetCrawl.get(id) as DbCrawlJob | undefined;
     return row || null;
+  },
+};
+
+export interface DbPageSnapshot {
+  url_hash: string;
+  url: string;
+  content_hash: string;
+  markdown: string;
+  captured_at: string;
+}
+
+const stmtGetSnapshot = db.prepare(`SELECT * FROM page_snapshots WHERE url_hash = ? LIMIT 1`);
+const stmtUpsertSnapshot = db.prepare(`
+  INSERT INTO page_snapshots (url_hash, url, content_hash, markdown, captured_at) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT(url_hash) DO UPDATE SET content_hash = excluded.content_hash, markdown = excluded.markdown, captured_at = excluded.captured_at
+`);
+
+export const SnapshotRepository = {
+  get(urlHash: string): DbPageSnapshot | null {
+    const row = stmtGetSnapshot.get(urlHash) as DbPageSnapshot | undefined;
+    return row || null;
+  },
+
+  save(urlHash: string, url: string, contentHash: string, markdown: string): void {
+    stmtUpsertSnapshot.run(urlHash, url, contentHash, markdown, new Date().toISOString());
   },
 };

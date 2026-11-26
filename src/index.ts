@@ -136,11 +136,14 @@ interface ScrapeBody {
   includeSelector?: string;
   excludeSelectors?: string[];
   chunkSize?: number;
+  section?: string;
+  maxTokens?: number;
+  diff?: boolean;
 }
 
 // Main Scrape Endpoint - Protected with API Key Auth & Usage Metering
 const handleScrape = async (request: any, reply: any) => {
-  const { url, formats, onlyMainContent, renderJs, maxAge, includeSelector, excludeSelectors, chunkSize } =
+  const { url, formats, onlyMainContent, renderJs, maxAge, includeSelector, excludeSelectors, chunkSize, section, maxTokens, diff } =
     request.body || {};
 
   if (!url) {
@@ -169,6 +172,9 @@ const handleScrape = async (request: any, reply: any) => {
     includeSelector,
     excludeSelectors,
     chunkSize,
+    section,
+    maxTokens,
+    diff,
   });
 
   if (!result.success) {
@@ -187,6 +193,14 @@ const handleScrape = async (request: any, reply: any) => {
 
 server.post<{ Body: ScrapeBody }>("/v1/scrape", { preHandler: [apiKeyAuthMiddleware] }, handleScrape);
 server.post<{ Body: ScrapeBody }>("/api/scrape", { preHandler: [apiKeyAuthMiddleware] }, handleScrape);
+
+// Change-tracking shortcut: POST /v1/diff & /api/diff
+const handleDiff = async (request: any, reply: any) => {
+  request.body = { ...(request.body || {}), diff: true, maxAge: 0 };
+  return handleScrape(request, reply);
+};
+server.post<{ Body: ScrapeBody }>("/v1/diff", { preHandler: [apiKeyAuthMiddleware] }, handleDiff);
+server.post<{ Body: ScrapeBody }>("/api/diff", { preHandler: [apiKeyAuthMiddleware] }, handleDiff);
 
 // Zero-friction URL-to-Markdown endpoint (Jina Reader style: GET /r/https://example.com)
 // Keyless for fast-HTTP + cache only (renderJs disabled to prevent CPU abuse)

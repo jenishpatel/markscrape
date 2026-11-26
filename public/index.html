@@ -236,6 +236,14 @@
               <input id="optCache" type="checkbox" checked onchange="updateCodeSnippets()" class="accent-emerald-500 w-3.5 h-3.5 rounded cursor-pointer">
               <span>Cache (5m)</span>
             </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none" title="Compare against previous SQLite snapshot">
+              <input id="optDiff" type="checkbox" onchange="updateCodeSnippets()" class="accent-emerald-500 w-3.5 h-3.5 rounded cursor-pointer">
+              <span>Diff</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 select-none" title="Optional token budget cap">
+              <span class="text-slate-400">Max Tokens:</span>
+              <input id="optMaxTokens" type="number" min="100" step="100" placeholder="∞" oninput="updateCodeSnippets()" class="w-16 px-1.5 py-0.5 bg-slate-900 border border-slate-700 rounded text-white text-xs focus:outline-none focus:border-emerald-500">
+            </label>
           </div>
         </div>
 
@@ -538,8 +546,13 @@
       const extractLinks = document.getElementById('optLinks').checked;
       const renderJs = document.getElementById('optRenderJs').checked;
       const useCache = document.getElementById('optCache').checked;
-      const formats = extractLinks ? ['markdown', 'links'] : ['markdown'];
-      return { formats, onlyMainContent, renderJs, maxAge: useCache ? 300 : 0 };
+      const diff = document.getElementById('optDiff').checked;
+      const maxTokensRaw = parseInt(document.getElementById('optMaxTokens').value, 10);
+      const formats = extractLinks ? ['markdown', 'links', 'toc'] : ['markdown', 'toc'];
+      const opts = { formats, onlyMainContent, renderJs, maxAge: diff ? 0 : (useCache ? 300 : 0) };
+      if (diff) opts.diff = true;
+      if (!isNaN(maxTokensRaw) && maxTokensRaw >= 100) opts.maxTokens = maxTokensRaw;
+      return opts;
     }
 
     function setSampleUrl(url) {
@@ -759,6 +772,7 @@ print(data["markdown"])`;
           data.contentType ? data.contentType.toUpperCase() : 'HTML',
           data.cached ? 'CACHED' : 'LIVE',
           data.renderedWithJs ? 'JS' : null,
+          data.diff ? (data.diff.changed ? 'DIFF:CHANGED' : 'DIFF:SAME') : null,
         ].filter(Boolean).join(' • ');
         document.getElementById('metricMode').textContent = modeBadges;
 

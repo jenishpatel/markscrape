@@ -7,9 +7,23 @@ import { gfm } from "turndown-plugin-gfm";
 import { extractText } from "unpdf";
 import { chromium } from "playwright-core";
 import { validateTargetUrl } from "./security.js";
-import { ScrapeCacheRepository, CrawlJobRepository } from "./db.js";
+import { ScrapeCacheRepository, CrawlJobRepository, SnapshotRepository } from "./db.js";
 
-export type ScrapeFormat = "markdown" | "html" | "links" | "images" | "metadata";
+export type ScrapeFormat = "markdown" | "html" | "links" | "images" | "metadata" | "toc";
+export type ScrapeErrorCode = "CAPTCHA_DETECTED" | "BOT_BLOCKED" | "JS_RENDER_REQUIRED";
+
+export interface TocItem {
+  level: number;
+  heading: string;
+}
+
+export interface DiffResult {
+  changed: boolean;
+  isFirstSnapshot: boolean;
+  previousCapturedAt?: string;
+  addedLines: string[];
+  removedLines: string[];
+}
 
 export interface PageMetadata {
   title?: string;
@@ -35,6 +49,9 @@ export interface ScrapeOptions {
   includeSelector?: string;
   excludeSelectors?: string[];
   chunkSize?: number; // Optional max chars per heading-aware chunk
+  section?: string;   // Optional heading name to extract only that section
+  maxTokens?: number; // Optional token budget cap (trims cleanly on paragraph boundaries)
+  diff?: boolean;     // Compare against previous SQLite snapshot and record new snapshot
 }
 
 export interface ScrapeResult {
@@ -48,7 +65,9 @@ export interface ScrapeResult {
   links?: string[];
   images?: string[];
   metadata?: PageMetadata;
+  toc?: TocItem[];
   chunks?: MarkdownChunk[];
+  diff?: DiffResult;
   contentType?: "html" | "pdf";
   cached?: boolean;
   renderedWithJs?: boolean;
@@ -57,6 +76,7 @@ export interface ScrapeResult {
   estimatedTokens: number;
   extractedAt: string;
   error?: string;
+  errorCode?: ScrapeErrorCode;
 }
 
 const MAX_PAYLOAD_BYTES = 10 * 1024 * 1024; // 10 MB limit
@@ -254,6 +274,97 @@ function extractMetadata(doc: Document, baseUrl: string): PageMetadata {
   };
 }
 
+export function extractToc(markdown: string): TocItem[] {
+  const toc: TocItem[] = [];
+  for (const line of markdown.split(/\r?\n/)) {
+    const m = line.match(/^(#{1,3})\s+(.+)$/);
+    if (m) toc.push({ level: m[1].length, heading: m[2].trim() });
+  }
+  return toc;
+}
+
+export function filterMarkdownSection(markdown: string, sectionQuery: string): string {
+  const query = sectionQuery.trim().toLowerCase();
+  if (!query) return markdown;
+  const lines = markdown.split(/\r?\n/);
+  let captureLevel = 0;
+  const captured: string[] = [];
+
+  for (const line of lines) {
+    const m = line.match(/^(#{1,6})\s+(.+)$/);
+    if (m) {
+      const level = m[1].length;
+      const title = m[2].trim().toLowerCase();
+      if (captureLevel === 0 && title.includes(query)) {
+        captureLevel = level;
+        captured.push(line);
+        continue;
+      }
+      if (captureLevel > 0 && level <= captureLevel) {
+        break;
+      }
+    }
+    if (captureLevel > 0) captured.push(line);
+  }
+  return captured.length > 0 ? captured.join("\n").trim() : markdown;
+}
+
+export function trimToTokenBudget(markdown: string, maxTokens: number): string {
+  const maxChars = Math.max(100, maxTokens * 4);
+  if (markdown.length <= maxChars) return markdown;
+  const paras = markdown.split(/\n\n+/);
+  let out = "";
+  for (const p of paras) {
+    if (out && out.length + p.length + 2 > maxChars) break;
+    if (!out && p.length > maxChars) {
+      out = p.slice(0, maxChars);
+      break;
+    }
+    out = out ? `${out}\n\n${p}` : p;
+  }
+  return `${out.trim()}\n\n...[truncated to ~${maxTokens} tokens]`;
+}
+
+function computeLineDiff(prevMarkdown: string, nextMarkdown: string): { addedLines: string[]; removedLines: string[] } {
+  const prevSet = new Set(prevMarkdown.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+  const nextSet = new Set(nextMarkdown.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+  const addedLines = [...nextSet].filter((l) => !prevSet.has(l)).slice(0, 100);
+  const removedLines = [...prevSet].filter((l) => !nextSet.has(l)).slice(0, 100);
+  return { addedLines, removedLines };
+}
+
+export function detectAntiBotOrJsShell(
+  html: string,
+  statusCode: number,
+  markdown: string,
+  renderJs: boolean
+): { errorCode: ScrapeErrorCode; error: string } | null {
+  if (/cf-browser-verification|cf_chl_opt|g-recaptcha|hcaptcha\.com\/1\/api\.js|challenges\.cloudflare\.com\/turnstile/i.test(html) ||
+      (/Just a moment\.\.\./i.test(html) && html.length < 30000)) {
+    return {
+      errorCode: "CAPTCHA_DETECTED",
+      error: "Target page presented a CAPTCHA or Cloudflare bot challenge (CAPTCHA_DETECTED).",
+    };
+  }
+  if (statusCode === 403 || statusCode === 429) {
+    return {
+      errorCode: "BOT_BLOCKED",
+      error: `Target blocked the request with HTTP ${statusCode} (BOT_BLOCKED).`,
+    };
+  }
+  if (
+    !renderJs &&
+    markdown.length < 60 &&
+    (/<div[^>]+id=["'](?:root|app|__next)["'][^>]*>\s*<\/div>/i.test(html) || /enable javascript to run this app/i.test(html))
+  ) {
+    return {
+      errorCode: "JS_RENDER_REQUIRED",
+      error: "Target returned an empty JavaScript SPA shell. Retry with renderJs: true (JS_RENDER_REQUIRED).",
+    };
+  }
+  return null;
+}
+
 /**
  * Splits Markdown cleanly along #, ##, ### heading boundaries for RAG vector indexing.
  */
@@ -344,7 +455,10 @@ export function chunkMarkdownByHeading(markdown: string, maxChunkSize = 1000): M
 export function parseHtmlToMarkdown(
   html: string,
   baseUrl: string,
-  options: Pick<ScrapeOptions, "formats" | "onlyMainContent" | "includeSelector" | "excludeSelectors" | "chunkSize"> = {}
+  options: Pick<
+    ScrapeOptions,
+    "formats" | "onlyMainContent" | "includeSelector" | "excludeSelectors" | "chunkSize" | "section" | "maxTokens"
+  > = {}
 ): {
   title: string;
   byline?: string;
@@ -354,6 +468,7 @@ export function parseHtmlToMarkdown(
   links?: string[];
   images?: string[];
   metadata?: PageMetadata;
+  toc?: TocItem[];
   chunks?: MarkdownChunk[];
 } {
   const formats = options.formats?.length ? options.formats : ["markdown"];
@@ -411,10 +526,19 @@ export function parseHtmlToMarkdown(
     images = extractCleanImages(doc, baseUrl);
   }
 
-  const markdown = formats.includes("markdown") ? turndown.turndown(contentHtml).trim() : "";
+  let markdown = formats.includes("markdown") ? turndown.turndown(contentHtml).trim() : "";
+  const toc = markdown && (formats.includes("toc") || options.section || options.maxTokens)
+    ? extractToc(markdown)
+    : undefined;
+  if (options.section && markdown) {
+    markdown = filterMarkdownSection(markdown, options.section);
+  }
+  if (options.maxTokens && options.maxTokens > 0 && markdown) {
+    markdown = trimToTokenBudget(markdown, options.maxTokens);
+  }
   const chunks = options.chunkSize && markdown ? chunkMarkdownByHeading(markdown, options.chunkSize) : undefined;
 
-  return { title: title.trim(), byline, excerpt, contentHtml, markdown, links, images, metadata, chunks };
+  return { title: title.trim(), byline, excerpt, contentHtml, markdown, links, images, metadata, toc, chunks };
 }
 
 /**
@@ -434,6 +558,8 @@ export async function scrapeUrlToMarkdown(
     const safeUrl = await validateTargetUrl(targetUrl);
     const normalizedUrl = safeUrl.toString();
 
+    const maxAge = options.diff ? 0 : (typeof options.maxAge === "number" ? options.maxAge : 300);
+
     const cacheKey = crypto
       .createHash("sha256")
       .update(
@@ -445,6 +571,8 @@ export async function scrapeUrlToMarkdown(
           includeSelector: options.includeSelector || null,
           excludeSelectors: options.excludeSelectors || null,
           chunkSize: options.chunkSize || null,
+          section: options.section || null,
+          maxTokens: options.maxTokens || null,
         })
       )
       .digest("hex");
@@ -457,6 +585,7 @@ export async function scrapeUrlToMarkdown(
     }
 
     let html = "";
+    let httpStatus = 200;
     let pdfBuffer: Uint8Array | null = null;
 
     if (renderJs) {
@@ -467,8 +596,16 @@ export async function scrapeUrlToMarkdown(
         "text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,*/*;q=0.8",
         25000
       );
+      httpStatus = response.status;
 
       if (!response.ok) {
+        const errBody = await response.text().catch(() => "");
+        const blockCheck = detectAntiBotOrJsShell(errBody, httpStatus, "", false);
+        if (blockCheck) {
+          const err = new Error(blockCheck.error) as any;
+          err.errorCode = blockCheck.errorCode;
+          throw err;
+        }
         throw new Error(`Target returned HTTP status ${response.status}: ${response.statusText}`);
       }
 
@@ -520,6 +657,41 @@ export async function scrapeUrlToMarkdown(
     }
 
     const parsed = parseHtmlToMarkdown(html, normalizedUrl, options);
+    const blockCheck = detectAntiBotOrJsShell(html, httpStatus, parsed.markdown, renderJs);
+    if (blockCheck) {
+      const err = new Error(blockCheck.error) as any;
+      err.errorCode = blockCheck.errorCode;
+      throw err;
+    }
+
+    let diffResult: DiffResult | undefined;
+    if (options.diff) {
+      const urlHash = crypto.createHash("sha256").update(normalizedUrl).digest("hex");
+      const contentHash = crypto.createHash("sha256").update(parsed.markdown).digest("hex");
+      const prev = SnapshotRepository.get(urlHash);
+      if (!prev) {
+        diffResult = { changed: true, isFirstSnapshot: true, addedLines: [], removedLines: [] };
+      } else if (prev.content_hash === contentHash) {
+        diffResult = {
+          changed: false,
+          isFirstSnapshot: false,
+          previousCapturedAt: prev.captured_at,
+          addedLines: [],
+          removedLines: [],
+        };
+      } else {
+        const { addedLines, removedLines } = computeLineDiff(prev.markdown, parsed.markdown);
+        diffResult = {
+          changed: true,
+          isFirstSnapshot: false,
+          previousCapturedAt: prev.captured_at,
+          addedLines,
+          removedLines,
+        };
+      }
+      SnapshotRepository.save(urlHash, normalizedUrl, contentHash, parsed.markdown);
+    }
+
     const words = parsed.markdown ? parsed.markdown.split(/\s+/).filter(Boolean).length : 0;
 
     const result: ScrapeResult = {
@@ -533,7 +705,9 @@ export async function scrapeUrlToMarkdown(
       ...(parsed.links ? { links: parsed.links } : {}),
       ...(parsed.images ? { images: parsed.images } : {}),
       ...(parsed.metadata ? { metadata: parsed.metadata } : {}),
+      ...(parsed.toc ? { toc: parsed.toc } : {}),
       ...(parsed.chunks ? { chunks: parsed.chunks } : {}),
+      ...(diffResult ? { diff: diffResult } : {}),
       contentType: "html",
       cached: false,
       renderedWithJs: renderJs,
@@ -558,6 +732,7 @@ export async function scrapeUrlToMarkdown(
       estimatedTokens: 0,
       extractedAt,
       error: err.message || "Failed to extract content from target URL",
+      ...(err.errorCode ? { errorCode: err.errorCode } : {}),
     };
   }
 }

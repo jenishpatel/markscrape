@@ -1,6 +1,6 @@
 # ⚡ MarkScrape
 
-Fast, self-hostable **Web-to-Markdown, PDF & `llms.txt` API** for AI agents and RAG pipelines.
+Fast, self-hostable **Web-to-Markdown, PDF, Crawl & `llms.txt` API** for AI agents and RAG pipelines.
 
 Built with TypeScript, Fastify, Mozilla Readability, `turndown-plugin-gfm`, SQLite WAL caching, and an SSRF security firewall—with **zero credit multipliers**.
 
@@ -9,11 +9,13 @@ Built with TypeScript, Fastify, Mozilla Readability, `turndown-plugin-gfm`, SQLi
 ## ✨ Features
 
 * **Clean GFM Markdown:** Preserves Markdown tables (`| col | col |`) and `<pre><code>` language fences (` ```typescript `, ` ```python `).
-* **Zero-Friction `GET /r/*`:** Hit `GET /r/https://example.com` in any browser or `curl` to get raw `text/markdown` instantly.
-* **Custom CSS Selectors:** Pass `includeSelector` / `excludeSelectors` (and auto-strips common cookie banners).
+* **Zero-Friction `GET /r/*`:** Hit `GET /r/https://example.com` in any browser or `curl` to get raw `text/markdown` instantly (supports `X-Target-Selector` & `X-Remove-Selector`).
+* **AI Context Controls:** Extract `toc`, filter a single `section`, cap output with `maxTokens`, or split into heading-aware RAG `chunks` (`chunkSize`).
+* **Change Tracking (`diff`):** SQLite-backed `POST /v1/diff` detects changed pages (`addedLines`, `removedLines`) so RAG pipelines never re-embed unchanged docs.
+* **Smart Anti-Bot & JS Detection:** Returns explicit `CAPTCHA_DETECTED`, `BOT_BLOCKED`, or `JS_RENDER_REQUIRED` codes instead of feeding challenge garbage to your LLM.
 * **Headless JS & PDF Support:** Optional `renderJs: true` via `playwright-core` for SPAs, plus automatic PDF-to-text via `unpdf`.
-* **Site Mapper, Batch & Auto-`llms.txt`:** `POST /v1/map`, `POST /v1/batch/scrape` (up to 25 URLs), and `POST /v1/llms-txt` (`llms.txt` + `llms-full.txt`).
-* **Heading-Aware RAG Chunking:** Pass `chunkSize` to get clean chunks split on `#` / `##` / `###` boundaries.
+* **Site Crawler, Mapper, Batch & Auto-`llms.txt`:** `POST /v1/crawl`, `POST /v1/map`, `POST /v1/batch/scrape` (up to 25 URLs), and `POST /v1/llms-txt`.
+* **Built-in Stdio MCP Server:** Plug directly into Cursor, Claude, or Antigravity (`node dist/mcp.js`).
 * **Security Hardened:** DNS-resolving SSRF firewall (blocks loopback, private LANs, cloud metadata `169.254.169.254`, and unsafe redirects), 10 MB payload cap, SHA-256 hashed API keys, and DOMPurify-sanitized playground preview.
 
 ---
@@ -33,6 +35,18 @@ docker build -t markscrape .
 docker run -p 3001:3001 -e ADMIN_SECRET=your_secret markscrape
 ```
 
+### Stdio MCP Server (`mcp.json`)
+```json
+{
+  "mcpServers": {
+    "markscrape": {
+      "command": "node",
+      "args": ["S:/new peojwct/dist/mcp.js"]
+    }
+  }
+}
+```
+
 ---
 
 ## 📡 API Reference
@@ -40,7 +54,7 @@ docker run -p 3001:3001 -e ADMIN_SECRET=your_secret markscrape
 ### 1. Instant URL Reader (Keyless)
 ```bash
 curl http://localhost:3001/r/https://example.com
-# Optional Jina-style selector headers:
+# Optional selector headers:
 # -H "X-Target-Selector: article.docs" -H "X-Remove-Selector: nav, footer"
 ```
 
@@ -51,17 +65,21 @@ curl -X POST http://localhost:3001/v1/scrape \
   -H "X-API-Key: mk_live_..." \
   -d '{
     "url": "https://example.com",
-    "formats": ["markdown", "links", "images", "metadata"],
+    "formats": ["markdown", "links", "images", "metadata", "toc"],
     "onlyMainContent": true,
     "renderJs": false,
+    "section": "Introduction",
+    "maxTokens": 2000,
     "chunkSize": 1000,
+    "diff": false,
     "maxAge": 300
   }'
 ```
 
-### 3. Site Crawler, Mapper, Batch & `llms.txt`
-* `POST /v1/crawl` — `{ "url": "https://docs.example.com", "limit": 20, "maxDepth": 2 }` -> returns `jobId` (`202 Accepted`)
+### 3. Crawler, Mapper, Batch, Diff & `llms.txt`
+* `POST /v1/crawl` — `{ "url": "https://docs.example.com", "limit": 20, "maxDepth": 2 }` (`202 Accepted` -> `jobId`)
 * `GET /v1/crawl/:id` — Poll crawl job status (`running` / `completed`) and results
+* `POST /v1/diff` — `{ "url": "https://docs.example.com" }` (returns `changed`, `addedLines`, `removedLines`)
 * `POST /v1/map` — `{ "url": "https://docs.example.com", "limit": 100 }`
 * `POST /v1/batch/scrape` — `{ "urls": ["https://...", "https://..."] }` *(max 25)*
 * `POST /v1/llms-txt` — `{ "url": "https://docs.example.com", "limit": 15 }`
@@ -80,10 +98,13 @@ Before exposing MarkScrape on the public internet:
 
 ```bash
 pnpm run build
+pnpm exec tsx src/test-ai-dx.ts
+pnpm exec tsx src/test-crawl.ts
+pnpm exec tsx src/test-ab-pro.ts
+pnpm exec tsx src/test-p1.ts
+pnpm exec tsx src/test-p2-freemium.ts
 pnpm run test
 pnpm run test:e2e
-pnpm exec tsx src/test-ab-pro.ts
-pnpm exec tsx src/test-p2-freemium.ts
 ```
 
 ## 📄 License

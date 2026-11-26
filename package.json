@@ -4,8 +4,12 @@
   "type": "module",
   "description": "High-speed Web-to-Markdown Scraper API for AI and LLMs",
   "main": "dist/index.js",
+  "bin": {
+    "markscrape-mcp": "dist/mcp.js"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "mcp": "tsx src/mcp.ts",
     "build": "tsc",
     "start": "node dist/index.js",
     "test": "tsx src/verifier-test-suite.ts",
